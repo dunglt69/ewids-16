@@ -2,11 +2,11 @@
 
 **Le Tri Dung** · School of Electrical and Electronic Engineering, Hanoi University of Science and Technology
 
-[![Release](https://img.shields.io/badge/Release-v1.0.0-2EA043?logo=github&logoColor=white)](https://github.com/dunglt69/ewids-16/releases)
-[![ESP32-S3](https://img.shields.io/badge/ESP32--S3-Xtensa%20LX7-E7352C?logo=espressif&logoColor=white)](docs/HARDWARE.md)
+[![CI](https://github.com/dunglt69/ewids-16/actions/workflows/ci.yml/badge.svg)](https://github.com/dunglt69/ewids-16/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/dunglt69/ewids-16?logo=github&label=Release)](https://github.com/dunglt69/ewids-16/releases)
+[![ESP32-S3](https://img.shields.io/badge/Target-ESP32--S3-E7352C?logo=espressif&logoColor=white)](docs/HARDWARE.md)
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-FreeRTOS%20SMP-F57C00?logo=espressif&logoColor=white)](docs/REPRODUCING.md)
-[![KiCad](https://img.shields.io/badge/KiCad-Schematic-314CB0?logo=kicad&logoColor=white)](docs/HARDWARE.md)
-[![License](https://img.shields.io/badge/License-Apache--2.0-2EA043)](LICENSE)
+[![License](https://img.shields.io/github/license/dunglt69/ewids-16?label=License)](LICENSE)
 
 EWIDS-16 is a standalone passive 2.4 GHz IEEE 802.11 Layer-2 intrusion detection sensor built for the dual-core ESP32-S3. It parses frame headers in receive-only promiscuous mode (`WIFI_MODE_NULL`), extracts 16 protocol and time-frequency DSP features every 250 ms, scores each window with a normal-only dual-branch FP32 detector (`16-16-8-16-16`), and drives local OLED, RGB LED, and buzzer alerts without requiring cloud connectivity or attack labels during training.
 
