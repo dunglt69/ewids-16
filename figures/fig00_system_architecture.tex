@@ -1,0 +1,101 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usetikzlibrary{arrows.meta,calc}
+
+% Match arch_02_dualcore_software_pipeline and arch_04_ewids16_network_simd.
+\definecolor{acadBlueFill}{RGB}{238,244,250}
+\definecolor{acadBlueDraw}{RGB}{43,91,132}
+\definecolor{acadTealFill}{RGB}{237,247,244}
+\definecolor{acadTealDraw}{RGB}{42,111,99}
+\definecolor{acadRoseFill}{RGB}{253,241,239}
+\definecolor{acadRoseDraw}{RGB}{166,58,50}
+\definecolor{acadInk}{RGB}{45,55,72}
+\definecolor{acadMuted}{RGB}{96,108,124}
+
+\begin{document}
+\begin{tikzpicture}[
+  yscale=1.20,
+  every node/.style={text=acadInk},
+  panel/.style={rounded corners=4pt,fill=gray!6,draw=gray!45,dashed,line width=.6pt},
+  card/.style={rounded corners=2.5pt,line width=.75pt,align=center,
+    font=\footnotesize,inner sep=3pt,minimum height=9mm},
+  blue/.style={card,fill=acadBlueFill,draw=acadBlueDraw},
+  teal/.style={card,fill=acadTealFill,draw=acadTealDraw},
+  rose/.style={card,fill=acadRoseFill,draw=acadRoseDraw},
+  title/.style={font=\footnotesize\bfseries,anchor=west,inner sep=0pt},
+  label/.style={font=\scriptsize,align=center,text=acadMuted},
+  wire/.style={draw=acadInk,line width=.8pt},
+  flow/.style={wire,-{Stealth[length=1.95mm,width=1.35mm]}},
+  profile/.style={flow,draw=acadTealDraw,densely dashed}
+]
+  \path[panel] (0,0) rectangle (5.16,4.26);
+  \path[panel] (5.38,0) rectangle (14.48,4.26);
+  \path[panel] (14.70,0) rectangle (17.78,4.26);
+  \node[title] at (.18,3.98) {Core 0 (PRO\_CPU)};
+  \node[title] at (5.56,3.98) {Core 1 (APP\_CPU)};
+  \node[title] at (14.88,3.98) {Local outputs};
+
+  \begin{scope}[shift={(1.54,3.02)},draw=acadBlueDraw,line width=.72pt]
+    \fill[acadBlueDraw] (0,0) circle (1pt);
+    \foreach \r in {.15,.27,.39}
+      \draw (46:\r) arc (46:134:\r);
+  \end{scope}
+  \node[label,anchor=west] at (2.01,3.21) {2.4 GHz Wi-Fi};
+  \draw[flow] (1.54,2.86) -- (1.54,2.59);
+  \node[blue,minimum width=2.66cm] (rx) at (1.54,2.12)
+    {\textbf{Passive RX}\\[-1pt]{\scriptsize MAC / RSN parser}};
+  \coordinate (ring) at (4.05,2.12);
+  \foreach \sector in {0,...,7} {
+    \pgfmathsetmacro{\lo}{45*\sector}
+    \pgfmathsetmacro{\hi}{45*(\sector+1)}
+    \ifnum\sector<3
+      \def\ringfill{acadBlueFill}\def\ringedge{acadBlueDraw}
+    \else
+      \def\ringfill{white}\def\ringedge{acadInk!55}
+    \fi
+    \filldraw[fill=\ringfill,draw=\ringedge,line width=.56pt]
+      ($(ring)+(\lo:.35)$) arc (\lo:\hi:.35) --
+      ($(ring)+(\hi:.62)$) arc (\hi:\lo:.62) -- cycle;
+  }
+  \node[font=\scriptsize\bfseries] at (ring) {512};
+  \draw[flow,draw=acadBlueDraw] ($(ring)+(128:.74)$) arc (128:52:.74);
+  \node[label] at (4.05,1.14) {\textbf{SPSC ring}};
+  \draw[flow] (rx.east) -- ($(ring)+(-.67,0)$);
+
+  \node[blue,minimum width=2.16cm] (window) at (6.78,2.12)
+    {\textbf{250 ms window}\\[-1pt]{\scriptsize RX time, channel}};
+  \node[teal,minimum width=2.04cm] (dsp) at (9.34,2.12)
+    {\textbf{DSP front end}\\[-1pt]{\scriptsize 16 features}};
+  \node[blue,minimum width=2.37cm] (score) at (12.19,2.12)
+    {\textbf{EWIDS-16}\\[-1pt]{\scriptsize FP32}};
+  \draw[flow] ($(ring)+(.67,0)$) -- (window.west);
+  \draw[flow] (window.east) -- (dsp.west);
+  \draw[flow] (dsp.east) -- (score.west);
+
+  \node[teal,minimum width=2.34cm] (cal) at (9.34,.61)
+    {\textbf{Calibration}\\[-1pt]{\scriptsize Clean-window gate}};
+  \node[teal,minimum width=2.37cm] (nvs) at (12.19,.61)
+    {\textbf{NVS calibration}\\[-1pt]{\scriptsize Version and CRC-32}};
+  \draw[profile] (dsp.south) -- (cal.north);
+  \draw[profile] (cal.east) -- (nvs.west);
+  \draw[profile] (nvs.north) -- (score.south);
+
+  \node[rose,minimum width=2.37cm] (decision) at (12.19,3.32)
+    {\textbf{Alert decision}\\[-1pt]{\scriptsize Filter, threshold, debounce}};
+  \draw[flow] (score.north) -- (decision.south);
+  \node[rose,minimum width=2.53cm] (alarm) at (16.27,3.12)
+    {\textbf{Alert indicators}\\[-1pt]{\scriptsize LED and buzzer}};
+  \node[blue,minimum width=2.53cm] (oled) at (16.27,2.04)
+    {\textbf{OLED display}\\[-1pt]{\scriptsize Status, SSID / BSSID}};
+  \node[teal,minimum width=2.53cm] (uart) at (16.27,.77)
+    {\textbf{USB / UART}\\[-1pt]{\scriptsize PC log (optional)}};
+  \coordinate (state) at (14.05,3.32);
+  \draw[wire] (decision.east) -- (state);
+  \draw[flow] (state) |- (alarm.west);
+  \draw[flow] (state) |- (oled.west);
+  \draw[flow] (score.east) -- (13.77,2.12) |- (uart.west);
+  \fill[acadInk] (state) circle (1.05pt);
+\end{tikzpicture}
+\end{document}

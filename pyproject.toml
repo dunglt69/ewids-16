@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ewids"
+version = "1.0.0"
+description = "EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Le Tri Dung" },
+]
+requires-python = ">=3.10"
+keywords = ["esp32-s3", "wids", "wifi-security", "embedded-ml", "quantization", "dsp", "anomaly-detection"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: System :: Networking :: Monitoring",
+]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyarrow>=14.0",
+    "scipy>=1.11",
+    "scikit-learn>=1.4",
+    "lightgbm>=4.2",
+    "xgboost>=2.0",
+    "matplotlib>=3.8",
+    "pyserial>=3.5",
+]
+
+[project.urls]
+Homepage = "https://github.com/dunglt69/ewids-16"
+Repository = "https://github.com/dunglt69/ewids-16"
+Issues = "https://github.com/dunglt69/ewids-16/issues"
+
+[project.scripts]
+ewids-extract = "ewids.features:main"
+ewids-benchmark = "ewids.benchmark:main"
+ewids-plots = "ewids.plots:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]

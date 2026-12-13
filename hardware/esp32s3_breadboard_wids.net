@@ -1,0 +1,1638 @@
+(export
+	(version "E")
+	(design
+		(source "esp32s3_breadboard_wids.kicad_sch")
+		(date "2026-12-12T13:20:19")
+		(tool "Eeschema 10.0.8")
+		(sheet
+			(number "1")
+			(name "/")
+			(tstamps "/")
+			(title_block
+				(title "EWIDS-16")
+				(company "Lê Trí Dũng")
+				(rev)
+				(date "2026-11-26")
+				(source "esp32s3_breadboard_wids.kicad_sch")
+				(comment
+					(number "1")
+					(value "")
+				)
+				(comment
+					(number "2")
+					(value "")
+				)
+				(comment
+					(number "3")
+					(value "")
+				)
+				(comment
+					(number "4")
+					(value "")
+				)
+				(comment
+					(number "5")
+					(value "")
+				)
+				(comment
+					(number "6")
+					(value "")
+				)
+				(comment
+					(number "7")
+					(value "")
+				)
+				(comment
+					(number "8")
+					(value "")
+				)
+				(comment
+					(number "9")
+					(value "")
+				)
+			)
+		)
+	)
+	(components
+		(comp
+			(ref "AE1")
+			(value "Ant_2.4GHz_3dBi_IPEX1")
+			(footprint "Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical")
+			(fields
+				(field
+					(name "MPN") "ANT-24G-3DBI-IPEX1")
+				(field
+					(name "Manufacturer") "Generic RF")
+				(field
+					(name "Footprint") "Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "Antenna_Shield")
+				(description "Antenna with extra pin for shielding")
+			)
+			(property
+				(name "MPN")
+				(value "ANT-24G-3DBI-IPEX1")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Generic RF")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "antenna")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000182")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "C1")
+			(value "100nF")
+			(footprint "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm")
+			(fields
+				(field
+					(name "MPN") "C104-50V-THT")
+				(field
+					(name "Manufacturer") "Generic")
+				(field
+					(name "Footprint") "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "C")
+				(description "Unpolarized capacitor")
+			)
+			(property
+				(name "MPN")
+				(value "C104-50V-THT")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Generic")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "cap capacitor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "C_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000221")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "C2")
+			(value "100nF")
+			(footprint "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm")
+			(fields
+				(field
+					(name "MPN") "C104-50V-THT")
+				(field
+					(name "Manufacturer") "Generic")
+				(field
+					(name "Footprint") "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Device")
+				(part "C")
+				(description "Unpolarized capacitor")
+			)
+			(property
+				(name "MPN")
+				(value "C104-50V-THT")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Generic")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "cap capacitor")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "C_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000224")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "J1")
+			(value "Test_Jumper_2P")
+			(footprint "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+			(fields
+				(field
+					(name "MPN") "HDR-1X2-2.54")
+				(field
+					(name "Manufacturer") "Generic")
+				(field
+					(name "Footprint") "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Connector_Generic")
+				(part "Conn_01x02")
+				(description "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)")
+			)
+			(property
+				(name "MPN")
+				(value "HDR-1X2-2.54")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Generic")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(property
+				(name "ki_keywords")
+				(value "connector")
+			)
+			(property
+				(name "ki_fp_filters")
+				(value "Connector*:*_1x??_*")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000202")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "MOD1")
+			(value "ESP32-S3-DevKitC-1U_N16R8")
+			(footprint "Connector_PinHeader_2.54mm:PinHeader_2x22_P2.54mm_Vertical")
+			(fields
+				(field
+					(name "MPN") "ESP32-S3-DevKitC-1U-N16R8")
+				(field
+					(name "Manufacturer") "Espressif Systems")
+				(field
+					(name "Footprint") "Connector_PinHeader_2.54mm:PinHeader_2x22_P2.54mm_Vertical")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Module_Breakout")
+				(part "ESP32-S3-DevKitC-1-N16R8")
+				(description "")
+			)
+			(property
+				(name "MPN")
+				(value "ESP32-S3-DevKitC-1U-N16R8")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Espressif Systems")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000101")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "4")
+						)
+						(pin
+							(num "5")
+						)
+						(pin
+							(num "6")
+						)
+						(pin
+							(num "7")
+						)
+						(pin
+							(num "8")
+						)
+						(pin
+							(num "9")
+						)
+						(pin
+							(num "10")
+						)
+						(pin
+							(num "11")
+						)
+						(pin
+							(num "12")
+						)
+						(pin
+							(num "13")
+						)
+						(pin
+							(num "14")
+						)
+						(pin
+							(num "15")
+						)
+						(pin
+							(num "16")
+						)
+						(pin
+							(num "17")
+						)
+						(pin
+							(num "18")
+						)
+						(pin
+							(num "19")
+						)
+						(pin
+							(num "20")
+						)
+						(pin
+							(num "21")
+						)
+						(pin
+							(num "22")
+						)
+						(pin
+							(num "45")
+						)
+						(pin
+							(num "23")
+						)
+						(pin
+							(num "24")
+						)
+						(pin
+							(num "25")
+						)
+						(pin
+							(num "26")
+						)
+						(pin
+							(num "27")
+						)
+						(pin
+							(num "28")
+						)
+						(pin
+							(num "29")
+						)
+						(pin
+							(num "30")
+						)
+						(pin
+							(num "31")
+						)
+						(pin
+							(num "32")
+						)
+						(pin
+							(num "33")
+						)
+						(pin
+							(num "34")
+						)
+						(pin
+							(num "35")
+						)
+						(pin
+							(num "36")
+						)
+						(pin
+							(num "37")
+						)
+						(pin
+							(num "38")
+						)
+						(pin
+							(num "39")
+						)
+						(pin
+							(num "40")
+						)
+						(pin
+							(num "41")
+						)
+						(pin
+							(num "42")
+						)
+						(pin
+							(num "43")
+						)
+						(pin
+							(num "44")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "MOD2")
+			(value "OLED_0.96_I2C")
+			(footprint "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical")
+			(fields
+				(field
+					(name "MPN") "OLED-096-SSD1315-I2C")
+				(field
+					(name "Manufacturer") "Solomon Systech / Generic")
+				(field
+					(name "Footprint") "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Module_Breakout")
+				(part "OLED_096_SSD1315_I2C")
+				(description "")
+			)
+			(property
+				(name "MPN")
+				(value "OLED-096-SSD1315-I2C")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Solomon Systech / Generic")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000252")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "3")
+						)
+						(pin
+							(num "4")
+						)
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "2")
+						)
+					)
+				)
+			)
+		)
+		(comp
+			(ref "MOD3")
+			(value "Passive_Buzzer_3Pin_PNP")
+			(footprint "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical")
+			(fields
+				(field
+					(name "MPN") "BUZ-PASSIVE-3P-PNP")
+				(field
+					(name "Manufacturer") "Generic")
+				(field
+					(name "Footprint") "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical")
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(libsource
+				(lib "Module_Breakout")
+				(part "Passive_Buzzer_3Pin_PNP")
+				(description "")
+			)
+			(property
+				(name "MPN")
+				(value "BUZ-PASSIVE-3P-PNP")
+			)
+			(property
+				(name "Manufacturer")
+				(value "Generic")
+			)
+			(property
+				(name "Sheetname")
+				(value "esp32s3_breadboard_wids")
+			)
+			(property
+				(name "Sheetfile")
+				(value "esp32s3_breadboard_wids.kicad_sch")
+			)
+			(sheetpath
+				(names "/")
+				(tstamps "/")
+			)
+			(tstamps "8b5e1600-2026-4e16-aa00-000000000241")
+			(units
+				(unit
+					(name "A")
+					(pins
+						(pin
+							(num "2")
+						)
+						(pin
+							(num "1")
+						)
+						(pin
+							(num "3")
+						)
+					)
+				)
+			)
+		)
+	)
+	(groups)
+	(variants)
+	(libparts
+		(libpart
+			(lib "Connector_Generic")
+			(part "Conn_01x02")
+			(description "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)")
+			(footprints
+				(fp "Connector*:*_1x??_*")
+			)
+			(fields
+				(field
+					(name "Reference") "J")
+				(field
+					(name "Value") "Conn_01x02")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description") "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)")
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "Pin_1")
+					(type "passive")
+				)
+				(pin
+					(num "2")
+					(name "Pin_2")
+					(type "passive")
+				)
+			)
+		)
+		(libpart
+			(lib "Device")
+			(part "Antenna_Shield")
+			(description "Antenna with extra pin for shielding")
+			(fields
+				(field
+					(name "Reference") "AE")
+				(field
+					(name "Value") "Antenna_Shield")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description") "Antenna with extra pin for shielding")
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "A")
+					(type "input")
+				)
+				(pin
+					(num "2")
+					(name "Shield")
+					(type "input")
+				)
+			)
+		)
+		(libpart
+			(lib "Device")
+			(part "C")
+			(description "Unpolarized capacitor")
+			(footprints
+				(fp "C_*")
+			)
+			(fields
+				(field
+					(name "Reference") "C")
+				(field
+					(name "Value") "C")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description") "Unpolarized capacitor")
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "")
+					(type "passive")
+				)
+				(pin
+					(num "2")
+					(name "")
+					(type "passive")
+				)
+			)
+		)
+		(libpart
+			(lib "Module_Breakout")
+			(part "ESP32-S3-DevKitC-1-N16R8")
+			(fields
+				(field
+					(name "Reference") "MOD")
+				(field
+					(name "Value") "ESP32-S3-DevKitC-1_N16R8")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "3V3_1")
+					(type "power_out")
+				)
+				(pin
+					(num "2")
+					(name "3V3_2")
+					(type "passive")
+				)
+				(pin
+					(num "3")
+					(name "RST")
+					(type "input")
+				)
+				(pin
+					(num "4")
+					(name "GPIO4")
+					(type "bidirectional")
+				)
+				(pin
+					(num "5")
+					(name "GPIO5")
+					(type "bidirectional")
+				)
+				(pin
+					(num "6")
+					(name "GPIO6")
+					(type "bidirectional")
+				)
+				(pin
+					(num "7")
+					(name "GPIO7")
+					(type "bidirectional")
+				)
+				(pin
+					(num "8")
+					(name "GPIO15")
+					(type "bidirectional")
+				)
+				(pin
+					(num "9")
+					(name "GPIO16")
+					(type "bidirectional")
+				)
+				(pin
+					(num "10")
+					(name "GPIO17")
+					(type "bidirectional")
+				)
+				(pin
+					(num "11")
+					(name "GPIO18")
+					(type "bidirectional")
+				)
+				(pin
+					(num "12")
+					(name "GPIO8")
+					(type "bidirectional")
+				)
+				(pin
+					(num "13")
+					(name "GPIO3")
+					(type "bidirectional")
+				)
+				(pin
+					(num "14")
+					(name "GPIO46")
+					(type "bidirectional")
+				)
+				(pin
+					(num "15")
+					(name "GPIO9")
+					(type "bidirectional")
+				)
+				(pin
+					(num "16")
+					(name "GPIO10")
+					(type "bidirectional")
+				)
+				(pin
+					(num "17")
+					(name "GPIO11")
+					(type "bidirectional")
+				)
+				(pin
+					(num "18")
+					(name "GPIO12")
+					(type "bidirectional")
+				)
+				(pin
+					(num "19")
+					(name "GPIO13")
+					(type "bidirectional")
+				)
+				(pin
+					(num "20")
+					(name "GPIO14")
+					(type "bidirectional")
+				)
+				(pin
+					(num "21")
+					(name "5V_OUT")
+					(type "power_out")
+				)
+				(pin
+					(num "22")
+					(name "GND_L")
+					(type "power_in")
+				)
+				(pin
+					(num "23")
+					(name "GND_R1")
+					(type "passive")
+				)
+				(pin
+					(num "24")
+					(name "U0TXD")
+					(type "output")
+				)
+				(pin
+					(num "25")
+					(name "U0RXD")
+					(type "input")
+				)
+				(pin
+					(num "26")
+					(name "GPIO1")
+					(type "bidirectional")
+				)
+				(pin
+					(num "27")
+					(name "GPIO2")
+					(type "bidirectional")
+				)
+				(pin
+					(num "28")
+					(name "GPIO42")
+					(type "bidirectional")
+				)
+				(pin
+					(num "29")
+					(name "GPIO41")
+					(type "bidirectional")
+				)
+				(pin
+					(num "30")
+					(name "GPIO40")
+					(type "bidirectional")
+				)
+				(pin
+					(num "31")
+					(name "GPIO39")
+					(type "bidirectional")
+				)
+				(pin
+					(num "32")
+					(name "GPIO38")
+					(type "bidirectional")
+				)
+				(pin
+					(num "33")
+					(name "GPIO37_PSRAM")
+					(type "bidirectional")
+				)
+				(pin
+					(num "34")
+					(name "GPIO36_PSRAM")
+					(type "bidirectional")
+				)
+				(pin
+					(num "35")
+					(name "GPIO35_PSRAM")
+					(type "bidirectional")
+				)
+				(pin
+					(num "36")
+					(name "GPIO0_BOOT")
+					(type "bidirectional")
+				)
+				(pin
+					(num "37")
+					(name "GPIO45")
+					(type "bidirectional")
+				)
+				(pin
+					(num "38")
+					(name "GPIO48_RGB")
+					(type "bidirectional")
+				)
+				(pin
+					(num "39")
+					(name "GPIO47")
+					(type "bidirectional")
+				)
+				(pin
+					(num "40")
+					(name "GPIO21")
+					(type "bidirectional")
+				)
+				(pin
+					(num "41")
+					(name "GPIO20_DP")
+					(type "bidirectional")
+				)
+				(pin
+					(num "42")
+					(name "GPIO19_DN")
+					(type "bidirectional")
+				)
+				(pin
+					(num "43")
+					(name "GND_R2")
+					(type "passive")
+				)
+				(pin
+					(num "44")
+					(name "GND_R3")
+					(type "passive")
+				)
+				(pin
+					(num "45")
+					(name "IPEX1_2G4")
+					(type "passive")
+				)
+			)
+		)
+		(libpart
+			(lib "Module_Breakout")
+			(part "OLED_096_SSD1315_I2C")
+			(fields
+				(field
+					(name "Reference") "MOD")
+				(field
+					(name "Value") "OLED_0.96_SSD1315_I2C")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "VCC")
+					(type "power_in")
+				)
+				(pin
+					(num "2")
+					(name "GND")
+					(type "power_in")
+				)
+				(pin
+					(num "3")
+					(name "SCL")
+					(type "input")
+				)
+				(pin
+					(num "4")
+					(name "SDA")
+					(type "bidirectional")
+				)
+			)
+		)
+		(libpart
+			(lib "Module_Breakout")
+			(part "Passive_Buzzer_3Pin_PNP")
+			(fields
+				(field
+					(name "Reference") "MOD")
+				(field
+					(name "Value") "Passive_Buzzer_3Pin_PNP")
+				(field
+					(name "Footprint")
+				)
+				(field
+					(name "Datasheet")
+				)
+				(field
+					(name "Description")
+				)
+			)
+			(pins
+				(pin
+					(num "1")
+					(name "VCC")
+					(type "power_in")
+				)
+				(pin
+					(num "2")
+					(name "I/O")
+					(type "input")
+				)
+				(pin
+					(num "3")
+					(name "GND")
+					(type "power_in")
+				)
+			)
+		)
+	)
+	(libraries
+		(library
+			(logical "Connector_Generic")
+			(uri "${KICAD10_SYMBOL_DIR}/Connector_Generic.kicad_sym")
+		)
+		(library
+			(logical "Device")
+			(uri "${KICAD10_SYMBOL_DIR}/Device.kicad_sym")
+		)
+		(library
+			(logical "Module_Breakout")
+			(uri "${KIPRJMOD}/Module_Breakout.kicad_sym")
+		)
+	)
+	(nets
+		(net
+			(code "1")
+			(name "+3V3")
+			(class "Default")
+			(node
+				(ref "C1")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "C2")
+				(pin "1")
+				(pintype "passive")
+			)
+			(node
+				(ref "J1")
+				(pin "2")
+				(pinfunction "Pin_2_2")
+				(pintype "passive")
+			)
+			(node
+				(ref "MOD2")
+				(pin "1")
+				(pinfunction "VCC_1")
+				(pintype "power_in")
+			)
+			(node
+				(ref "MOD3")
+				(pin "1")
+				(pinfunction "VCC_1")
+				(pintype "power_in")
+			)
+		)
+		(net
+			(code "2")
+			(name "/BUZZER_PWM")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "4")
+				(pinfunction "GPIO4_4")
+				(pintype "bidirectional")
+			)
+			(node
+				(ref "MOD3")
+				(pin "2")
+				(pinfunction "I/O_2")
+				(pintype "input")
+			)
+		)
+		(net
+			(code "3")
+			(name "/I2C_SCL")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "15")
+				(pinfunction "GPIO9_15")
+				(pintype "bidirectional")
+			)
+			(node
+				(ref "MOD2")
+				(pin "3")
+				(pinfunction "SCL_3")
+				(pintype "input")
+			)
+		)
+		(net
+			(code "4")
+			(name "/I2C_SDA")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "12")
+				(pinfunction "GPIO8_12")
+				(pintype "bidirectional")
+			)
+			(node
+				(ref "MOD2")
+				(pin "4")
+				(pinfunction "SDA_4")
+				(pintype "bidirectional")
+			)
+		)
+		(net
+			(code "5")
+			(name "GND")
+			(class "Default")
+			(node
+				(ref "AE1")
+				(pin "2")
+				(pinfunction "Shield_2")
+				(pintype "input")
+			)
+			(node
+				(ref "C1")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "C2")
+				(pin "2")
+				(pintype "passive")
+			)
+			(node
+				(ref "MOD1")
+				(pin "22")
+				(pinfunction "GND_L_22")
+				(pintype "power_in")
+			)
+			(node
+				(ref "MOD1")
+				(pin "23")
+				(pinfunction "GND_R1_23")
+				(pintype "passive")
+			)
+			(node
+				(ref "MOD1")
+				(pin "43")
+				(pinfunction "GND_R2_43")
+				(pintype "passive")
+			)
+			(node
+				(ref "MOD1")
+				(pin "44")
+				(pinfunction "GND_R3_44")
+				(pintype "passive")
+			)
+			(node
+				(ref "MOD2")
+				(pin "2")
+				(pinfunction "GND_2")
+				(pintype "power_in")
+			)
+			(node
+				(ref "MOD3")
+				(pin "3")
+				(pinfunction "GND_3")
+				(pintype "power_in")
+			)
+		)
+		(net
+			(code "6")
+			(name "Net-(AE1-A)")
+			(class "Default")
+			(node
+				(ref "AE1")
+				(pin "1")
+				(pinfunction "A_1")
+				(pintype "input")
+			)
+			(node
+				(ref "MOD1")
+				(pin "45")
+				(pinfunction "IPEX1_2G4_45")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "7")
+			(name "Net-(J1-Pin_1)")
+			(class "Default")
+			(node
+				(ref "J1")
+				(pin "1")
+				(pinfunction "Pin_1_1")
+				(pintype "passive")
+			)
+			(node
+				(ref "MOD1")
+				(pin "1")
+				(pinfunction "3V3_1_1")
+				(pintype "power_out")
+			)
+			(node
+				(ref "MOD1")
+				(pin "2")
+				(pinfunction "3V3_2_2")
+				(pintype "passive")
+			)
+		)
+		(net
+			(code "8")
+			(name "unconnected-(MOD1-5V_OUT-Pad21)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "21")
+				(pinfunction "5V_OUT_21")
+				(pintype "power_out+no_connect")
+			)
+		)
+		(net
+			(code "9")
+			(name "unconnected-(MOD1-GPIO0_BOOT-Pad36)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "36")
+				(pinfunction "GPIO0_BOOT_36")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "10")
+			(name "unconnected-(MOD1-GPIO1-Pad26)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "26")
+				(pinfunction "GPIO1_26")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "11")
+			(name "unconnected-(MOD1-GPIO2-Pad27)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "27")
+				(pinfunction "GPIO2_27")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "12")
+			(name "unconnected-(MOD1-GPIO3-Pad13)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "13")
+				(pinfunction "GPIO3_13")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "13")
+			(name "unconnected-(MOD1-GPIO5-Pad5)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "5")
+				(pinfunction "GPIO5_5")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "14")
+			(name "unconnected-(MOD1-GPIO6-Pad6)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "6")
+				(pinfunction "GPIO6_6")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "15")
+			(name "unconnected-(MOD1-GPIO7-Pad7)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "7")
+				(pinfunction "GPIO7_7")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "16")
+			(name "unconnected-(MOD1-GPIO10-Pad16)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "16")
+				(pinfunction "GPIO10_16")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "17")
+			(name "unconnected-(MOD1-GPIO11-Pad17)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "17")
+				(pinfunction "GPIO11_17")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "18")
+			(name "unconnected-(MOD1-GPIO12-Pad18)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "18")
+				(pinfunction "GPIO12_18")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "19")
+			(name "unconnected-(MOD1-GPIO13-Pad19)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "19")
+				(pinfunction "GPIO13_19")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "20")
+			(name "unconnected-(MOD1-GPIO14-Pad20)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "20")
+				(pinfunction "GPIO14_20")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "21")
+			(name "unconnected-(MOD1-GPIO15-Pad8)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "8")
+				(pinfunction "GPIO15_8")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "22")
+			(name "unconnected-(MOD1-GPIO16-Pad9)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "9")
+				(pinfunction "GPIO16_9")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "23")
+			(name "unconnected-(MOD1-GPIO17-Pad10)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "10")
+				(pinfunction "GPIO17_10")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "24")
+			(name "unconnected-(MOD1-GPIO18-Pad11)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "11")
+				(pinfunction "GPIO18_11")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "25")
+			(name "unconnected-(MOD1-GPIO19_DN-Pad42)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "42")
+				(pinfunction "GPIO19_DN_42")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "26")
+			(name "unconnected-(MOD1-GPIO20_DP-Pad41)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "41")
+				(pinfunction "GPIO20_DP_41")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "27")
+			(name "unconnected-(MOD1-GPIO21-Pad40)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "40")
+				(pinfunction "GPIO21_40")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "28")
+			(name "unconnected-(MOD1-GPIO35_PSRAM-Pad35)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "35")
+				(pinfunction "GPIO35_PSRAM_35")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "29")
+			(name "unconnected-(MOD1-GPIO36_PSRAM-Pad34)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "34")
+				(pinfunction "GPIO36_PSRAM_34")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "30")
+			(name "unconnected-(MOD1-GPIO37_PSRAM-Pad33)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "33")
+				(pinfunction "GPIO37_PSRAM_33")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "31")
+			(name "unconnected-(MOD1-GPIO38-Pad32)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "32")
+				(pinfunction "GPIO38_32")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "32")
+			(name "unconnected-(MOD1-GPIO39-Pad31)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "31")
+				(pinfunction "GPIO39_31")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "33")
+			(name "unconnected-(MOD1-GPIO40-Pad30)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "30")
+				(pinfunction "GPIO40_30")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "34")
+			(name "unconnected-(MOD1-GPIO41-Pad29)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "29")
+				(pinfunction "GPIO41_29")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "35")
+			(name "unconnected-(MOD1-GPIO42-Pad28)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "28")
+				(pinfunction "GPIO42_28")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "36")
+			(name "unconnected-(MOD1-GPIO45-Pad37)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "37")
+				(pinfunction "GPIO45_37")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "37")
+			(name "unconnected-(MOD1-GPIO46-Pad14)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "14")
+				(pinfunction "GPIO46_14")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "38")
+			(name "unconnected-(MOD1-GPIO47-Pad39)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "39")
+				(pinfunction "GPIO47_39")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "39")
+			(name "unconnected-(MOD1-GPIO48_RGB-Pad38)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "38")
+				(pinfunction "GPIO48_RGB_38")
+				(pintype "bidirectional+no_connect")
+			)
+		)
+		(net
+			(code "40")
+			(name "unconnected-(MOD1-RST-Pad3)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "3")
+				(pinfunction "RST_3")
+				(pintype "input+no_connect")
+			)
+		)
+		(net
+			(code "41")
+			(name "unconnected-(MOD1-U0RXD-Pad25)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "25")
+				(pinfunction "U0RXD_25")
+				(pintype "input+no_connect")
+			)
+		)
+		(net
+			(code "42")
+			(name "unconnected-(MOD1-U0TXD-Pad24)")
+			(class "Default")
+			(node
+				(ref "MOD1")
+				(pin "24")
+				(pinfunction "U0TXD_24")
+				(pintype "output+no_connect")
+			)
+		)
+	)
+)

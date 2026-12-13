@@ -1,0 +1,11 @@
+{
+  "n_rows": 2416,
+  "protocols": [
+    "A_seeds",
+    "B_purged_kfold"
+  ],
+  "n_seeds_A": 20,
+  "k_folds_B": 5,
+  "cv_seeds_B": 4,
+  "elapsed_s": 2005.9
+}

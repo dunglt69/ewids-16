@@ -1,0 +1,64 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ESP-IDF build artifacts & local config
+firmware/build/
+firmware/managed_components/
+firmware/dependencies.lock
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/tests/qemu_bench_app/build/
+firmware/tests/qemu_bench_app/sdkconfig
+firmware/tests/qemu_bench_app/sdkconfig.old
+*.elf
+*.bin
+*.map
+*.o
+*.d
+*.exe
+
+# Large datasets & local captures (reproducible via CLI flags)
+data/*.parquet
+data/*.csv
+data/*.pcap
+data/*.pcapng
+!data/README.md
+
+# Local temporary & OS/IDE files
+.tmp/
+*.tmp
+*.log
+# Private settings, hardware history and local measurements
+.history/
+*.kicad_prl
+.env*
+*.pem
+*.key
+*.pfx
+*.pcap*
+*.parquet
+*.dmp
+*.core
+results/hil/*
+!results/hil/2026-12-12-matrix/
+results/hil/2026-12-12-matrix/*
+!results/hil/2026-12-12-matrix/*.json
+results/hil_runs/
+results/runs/
+results/logs/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.bak

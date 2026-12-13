@@ -1,0 +1,63 @@
+{
+  "model_name": "EWIDS-16",
+  "format_version": 1,
+  "architecture": {
+    "input_dim": 16,
+    "hidden_dim": 16,
+    "bottleneck_dim": 8,
+    "branches": [
+      "Ledoit-Wolf Shrinkage-Whitened Student-t Subspace Energy",
+      "QAT 16-16-8-16-16 Heavy-Tailed Denoising Autoencoder"
+    ],
+    "quantization": {
+      "production_mode": "QAT_INT16",
+      "activation_format": "Q6.9 (scale=512)",
+      "weight_format": "Q4.11 (scale=2048)",
+      "accumulator_format": "Q10.20 (40-bit Xtensa ACCX / int64_t)",
+      "rounding": "round-half-up (+1024 >> 11)"
+    }
+  },
+  "features": [
+    "deauth_disas_rate",
+    "mgmt_subtype_entropy",
+    "subtype_js_divergence",
+    "unprot_bcast_score",
+    "seq_gap_ratio",
+    "ie_rsn_mismatch",
+    "tsf_clock_skew",
+    "mac_ssid_cardinality",
+    "rssi_dual_iir_res",
+    "beacon_fft_comb_ratio",
+    "haar_dwt_burst_ratio",
+    "psd_spectral_flatness",
+    "nav_airtime_ratio",
+    "rf_airtime_util",
+    "retry_pwrmgt_score",
+    "eapol_handshake_asym"
+  ],
+  "thresholds": {
+    "tau_fp32": 9.604947126125852,
+    "tau_int16": 9.602938804556958,
+    "tau_int8": 9.818496603564599,
+    "cal_gate_int16": 13.016104813549761
+  },
+  "artifacts": {
+    "ewids_binary": {
+      "filename": "ewids16_v1.ewids",
+      "size_bytes": 2520,
+      "crc32_hex": "0x8A820E0B",
+      "sha256": "08D9D70B926C43734B48C0233182C70FA77BEA6E7AD5E574C605350D38C94E0F"
+    },
+    "npz_bundle": {
+      "filename": "ewids16_v1.npz",
+      "size_bytes": 15544,
+      "sha256": "01CEDD632979C1D826B260537B3680988B1DC1DE51C0DC463346127CAF150EF7"
+    }
+  },
+  "exact_weight_bytes": {
+    "fp32": 4548,
+    "int16": 2500,
+    "int8_per_tensor": 1624,
+    "int8_per_channel": 1892
+  }
+}

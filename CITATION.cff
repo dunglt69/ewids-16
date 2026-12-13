@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3"
+message: "If you use EWIDS-16 firmware, benchmarks, or hardware design files, please cite this repository."
+type: software
+version: "1.0.0"
+date-released: "2026-12-14"
+repository-code: "https://github.com/dunglt69/ewids-16"
+url: "https://github.com/dunglt69/ewids-16"
+license: Apache-2.0
+authors:
+  - family-names: "Le"
+    given-names: "Tri Dung"
+    affiliation: "School of Electrical and Electronic Engineering, Hanoi University of Science and Technology"
+keywords:
+  - esp32-s3
+  - wifi-security
+  - ieee-802-11
+  - intrusion-detection
+  - anomaly-detection
+  - embedded-ml
+  - digital-signal-processing
+  - awid3

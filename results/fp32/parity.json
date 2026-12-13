@@ -1,0 +1,38 @@
+{
+  "calibration": {
+    "n": 698,
+    "tp": 0,
+    "tn": 697,
+    "fp": 1,
+    "fn": 0,
+    "f1": null,
+    "mismatches": 0,
+    "max_abs_error": 2.091855543895349e-06,
+    "median_infer_us": 67.825,
+    "p95_infer_us": 67.8875
+  },
+  "dev": {
+    "n": 1544,
+    "tp": 629,
+    "tn": 894,
+    "fp": 16,
+    "fn": 5,
+    "f1": 0.983580922595778,
+    "mismatches": 0,
+    "max_abs_error": 3.5907085198516597e-06,
+    "median_infer_us": 67.825,
+    "p95_infer_us": 67.8875
+  },
+  "vault": {
+    "n": 1478,
+    "tp": 614,
+    "tn": 833,
+    "fp": 28,
+    "fn": 3,
+    "f1": 0.9753772835583797,
+    "mismatches": 0,
+    "max_abs_error": 3.759995454544196e-06,
+    "median_infer_us": 67.825,
+    "p95_infer_us": 67.8875
+  }
+}

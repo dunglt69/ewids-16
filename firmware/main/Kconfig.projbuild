@@ -1,0 +1,76 @@
+menu "EWIDS-16 Sensor Configuration"
+
+    config EWIDS_INIT_CHANNEL
+        int "Initial 2.4 GHz Wi-Fi channel (1-13)"
+        range 1 13
+        default 1
+
+    config EWIDS_HOP_DWELL_WINDOWS
+        int "Channel-hop dwell time in 250 ms windows (4 = 1.0 s)"
+        range 1 40
+        default 4
+        help
+            Number of 250 ms evaluation windows spent on each channel before hopping.
+            Four windows (1.0 s) ensures clean per-BSSID RSSI median and TSF continuity.
+
+    config EWIDS_ALERT_DEBOUNCE_WINDOWS
+        int "Consecutive alert windows required for live alarm confirmation"
+        range 1 5
+        default 2
+
+    config EWIDS_COLD_CAL_WINDOWS
+        int "Clean calibration windows required on first boot (no NVS profile)"
+        range 8 120
+        default 24
+
+    config EWIDS_OLED_WAKE_SECONDS
+        int "OLED awake time after boot or a short BOOT press"
+        range 1 120
+        default 8
+
+    config EWIDS_OLED_ALWAYS_ON
+        bool "Keep the OLED on during idle monitoring"
+        default n
+
+    config EWIDS_TELEM_INTERVAL_WINDOWS
+        int "Live telemetry interval in 250 ms windows"
+        range 1 40
+        default 1
+
+    menu "Board GPIO Pinout (ESP32-S3)"
+        config EWIDS_BTN_GPIO
+            int "User / calibration button GPIO (active-low)"
+            range 0 48
+            default 0
+
+        config EWIDS_BUZZER_GPIO
+            int "Passive buzzer LEDC PWM GPIO (-1 to disable)"
+            range -1 48
+            default 4
+
+        config EWIDS_BUZZER_ACTIVE_LOW
+            bool "Buzzer driver is active-low (PNP transistor module, idle HIGH = 0 mA)"
+            default y
+
+        config EWIDS_OLED_SDA_GPIO
+            int "OLED I2C SDA GPIO (-1 to disable)"
+            range -1 48
+            default 8
+
+        config EWIDS_OLED_SCL_GPIO
+            int "OLED I2C SCL GPIO (-1 to disable)"
+            range -1 48
+            default 9
+
+        config EWIDS_LED_GPIO_PRIMARY
+            int "Primary WS2812B RGB LED GPIO (-1 to disable)"
+            range -1 48
+            default 48
+
+        config EWIDS_LED_GPIO_MIRROR
+            int "Secondary WS2812B mirror GPIO (-1 to disable)"
+            range -1 48
+            default 38
+    endmenu
+
+endmenu

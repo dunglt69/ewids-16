@@ -1,0 +1,8 @@
+"Refs","Value","Footprint","MPN","Manufacturer","Qty","Notes"
+"AE1","Ant_2.4GHz_3dBi_IPEX1","Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical","ANT-24G-3DBI-IPEX1","Generic RF","1","2.4 GHz external antenna on WROOM-1U IPEX1 connector"
+"C1","100nF","Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm","C104-50V-THT","Generic","1","Decoupling capacitor on +3.3V/GND rail"
+"C2","100nF","Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm","C104-50V-THT","Generic","1","Decoupling capacitor near OLED and buzzer modules"
+"J1","Test_Jumper_2P","Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical","HDR-1X2-2.54","Generic","1","Optional series current measurement jumper for the OLED and buzzer branch"
+"MOD1","ESP32-S3-DevKitC-1U_N16R8","Connector_PinHeader_2.54mm:PinHeader_2x22_P2.54mm_Vertical","ESP32-S3-DevKitC-1U-N16R8","Espressif Systems","1","ESP32-S3 dual-core MCU with onboard BOOT (GPIO0) and WS2812B (GPIO48)"
+"MOD2","OLED_0.96_I2C","Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical","OLED-096-I2C","Generic","1","0.96-inch 128x64 SSD1306-compatible I2C OLED (SDA=GPIO8, SCL=GPIO9, 0x3C)"
+"MOD3","Passive_Buzzer_3Pin_PNP","Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical","BUZ-PASSIVE-3P-PNP","Generic","1","3-pin passive buzzer module with onboard PNP active-low driver (IO=GPIO4, +3.3V)"
