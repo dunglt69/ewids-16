@@ -3,3 +3,11 @@
 *.ewids binary
 *.png binary
 *.pdf binary
+
+# GitHub Linguist classification (keep language bar focused on C and Python source)
+firmware/components/ewids_core/include/ewids_fp32.h linguist-generated=true
+firmware/components/ewids_core/include/ewids_model_weights.h linguist-generated=true
+firmware/tests/test_vectors.h linguist-generated=true
+results/** linguist-generated=true
+figures/*.tex linguist-documentation=true
+hardware/** linguist-vendored=true

@@ -1,9 +1,17 @@
 # EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3
 
-**Le Tri Dung**  
-School of Electrical and Electronic Engineering, Hanoi University of Science and Technology
+**Le Tri Dung** · School of Electrical and Electronic Engineering, Hanoi University of Science and Technology
 
-`v1.0.0` · `ESP32-S3` · `ESP-IDF 5.4` · `Apache-2.0`
+[![Release](https://img.shields.io/badge/Release-v1.0.0-2EA043?logo=github&logoColor=white)](https://github.com/dunglt69/ewids-16/releases)
+[![ESP32-S3](https://img.shields.io/badge/ESP32--S3-Dual--Core%20Xtensa%20LX7-E7352C?logo=espressif&logoColor=white)](docs/HARDWARE.md)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.x%20FreeRTOS-F57C00?logo=espressif&logoColor=white)](docs/REPRODUCING.md)
+[![C17](https://img.shields.io/badge/C-C17-3B82F6?logo=c&logoColor=white)](docs/ARCHITECTURE.md)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![KiCad](https://img.shields.io/badge/KiCad-0%20ERC%20Errors-314CB0?logo=kicad&logoColor=white)](docs/HARDWARE.md)  
+[![Detector](https://img.shields.io/badge/Detector-2--Row%20FP32%20%7C%2029.81%20%C2%B5s-00897B)](docs/QUANTIZATION.md)
+[![AWID3 Test](https://img.shields.io/badge/AWID3%20Test-F1%200.9754%20%7C%20AP%200.9884-7C3AED)](docs/BENCHMARKS.md)
+[![Board Parity](https://img.shields.io/badge/Board%20Parity-0%20%2F%203%2C720%20Mismatches-2EA043)](results/fp32/parity.json)
+[![License](https://img.shields.io/badge/License-Apache--2.0-2EA043)](LICENSE)
 
 **EWIDS-16 v1.0.0** is a standalone passive 2.4 GHz IEEE 802.11 Layer-2 intrusion detection sensor implemented on a dual-core ESP32-S3 microcontroller. Core 0 parses management, control, and data frame headers in receive-only promiscuous mode (`WIFI_MODE_NULL`), while Core 1 extracts 16 protocol and time-frequency DSP features every 250 ms, evaluates a two-row IEEE-754 FP32 unsupervised detector (`16-16-8-16-16`), and drives local alerts after two consecutive eligible detections.
 
@@ -13,7 +21,8 @@ School of Electrical and Electronic Engineering, Hanoi University of Science and
 
 EWIDS-16 combines two normal-only anomaly branches: whitened Student-t subspace energy (Ledoit-Wolf shrinkage covariance, $\nu = 3$) and a `16-16-8-16-16` denoising autoencoder. The two standardized branch scores are averaged and passed through a causal spike suppressor $s[t] = 0.75\,a[t] + 0.25\,\min(a[t], a[t-1])$. Training uses normal traffic only. [tools/export_fp32.py](tools/export_fp32.py) verifies the frozen Train Normal calibration hash and writes [ewids_fp32.h](firmware/components/ewids_core/include/ewids_fp32.h) with operating threshold **`tau = 9.604947`** (`FP32_TAU = 9.604947090f`) and raw calibration gate **`13.020349`** (`FP32_GATE = 13.02034855f`).
 
-Production firmware runs the two-row tiled FP32 kernel rather than quantized integers. On ESP32-S3 at 240 MHz, QAT INT16 PIE (`2,500 B`) and INT8 PIE (`1,624 B`) save 2,048 to 2,924 bytes of model weights vs FP32 (`4,548 B`), but run slower (`44.06 µs` and `48.20 µs` vs **`29.81 µs`** for two-row FP32). Because the `v1.0.0` firmware uses 41.0% of its 1,920 KiB factory Flash slot (`1,132.7 KiB` free) and keeps `130.6 KiB` of internal heap free, trading speed and quantization fidelity for 2 to 3 KiB of Flash is counterproductive. Full measurements and Pareto plots are in [docs/QUANTIZATION.md](docs/QUANTIZATION.md).
+> [!NOTE]
+> **Why FP32 instead of INT16/INT8?** On ESP32-S3 at 240 MHz, QAT INT16 PIE (`2,500 B`) and INT8 PIE (`1,624 B`) reduce model weight bytes by 2,048 to 2,924 bytes relative to FP32 (`4,548 B`), but execute **48% to 62% slower** (`44.06 µs` and `48.20 µs` vs **`29.81 µs`** for two-row tiled FP32). Because `v1.0.0` occupies 41.0% of its 1,920 KiB factory Flash slot (`1,132.7 KiB` free) and maintains `130.6 KiB` of free internal heap, trading latency and score fidelity for 2 to 3 KiB of Flash is counterproductive. Full hardware measurements and Pareto plots are in [docs/QUANTIZATION.md](docs/QUANTIZATION.md).
 
 ## ESP32-S3 hardware verification
 
@@ -41,7 +50,7 @@ Standalone per-metric plots: [PR-AUC](figures/fig02a_metric_pr_auc.png) | [ROC-A
 
 ## Build and verify
 
-Use ESP-IDF 5.4 for the `esp32s3` target:
+Use ESP-IDF (v5.x) for the `esp32s3` target:
 
 ```sh
 cd firmware

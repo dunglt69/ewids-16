@@ -1,6 +1,6 @@
 # Reproducing EWIDS-16 v1.0.0
 
-All software, QEMU, and ESP32-S3 checks run from the repository root using Python 3.12 (with dependencies from `pyproject.toml`), GCC (C17), and ESP-IDF 5.4. Keep temporary outputs in a fresh private folder (`OUT`). Set `DATA` to the directory holding the derived AWID3 parquet files, `FIXTURE` to a local synthetic 802.11 PCAP fixture, and `PORT` to an authorized ESP32-S3 serial port. No raw captures, datasets, or local wireless identifiers are bundled in the repository.
+All software, QEMU, and ESP32-S3 checks run from the repository root using Python (`>= 3.10`, with dependencies from `pyproject.toml`), GCC (C17), and ESP-IDF (`v5.x`; verified on v5.4). Keep temporary outputs in a fresh private folder (`OUT`). Set `DATA` to the directory holding the derived AWID3 parquet files, `FIXTURE` to a local synthetic 802.11 PCAP fixture, and `PORT` to an authorized ESP32-S3 serial port. No raw captures, datasets, or local wireless identifiers are bundled in the repository.
 
 ## 1. Software, export, and QEMU verification
 
