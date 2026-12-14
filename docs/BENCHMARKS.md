@@ -16,28 +16,28 @@ Production firmware `v1.0.0` was flashed onto an ESP32-S3-DevKitC-1U and exercis
 
 On Test, recall is 99.51% (614/617), precision is 95.64% (614/642), specificity is 96.75% (833/861, FPR 3.25%), Python average precision (AP) is 0.9884 (`0.988374`), and ROC-AUC is 0.9931 (`0.993073`). These counts measure single-window decisions on previously studied AWID3 recordings; live operation adds two-window consecutive debounce and frame-validity gates, and feature replay does not test RF capture.
 
-### Isolated 3 x 75 s synthetic receive-path load matrix
+### Pre-warmed 3 x 5 min synthetic receive-path load matrix
 
-To measure the full Core 0 parser, SPSC ring buffer, 250 ms window collector, DSP front end, two-row FP32 scorer, OLED task, and UART output under matched traffic without radio variance, three 75-second profiles (300 measured windows after 40 warm-up windows each, Wi-Fi radio off) were replayed from flash through the production receive path. Sources: [results/fp32/raw_matrix.csv](../results/fp32/raw_matrix.csv) and [results/fp32/verification.json](../results/fp32/verification.json).
+To measure the full Core 0 parser, SPSC ring buffer, 250 ms window collector, DSP front end, two-row FP32 scorer, OLED task, and UART output at thermal equilibrium without radio variance, the board ran a 12-minute continuous pre-warm (`2,880` normal windows, `42.1 -> 47.1 °C`, radio off) followed immediately by three matched 5-minute profiles (`1,200` measured windows after 40 warm-up windows each, `0.25 s` reset pulse between cases). Sources: [results/fp32/raw_matrix.csv](../results/fp32/raw_matrix.csv) and [results/fp32/verification.json](../results/fp32/verification.json).
 
 | Profile | Windows | Valid frames | CPU0 med | CPU1 med | Die temp med (range) | Min free heap | `win_us` p95 | `win_us` max | `infer_us` med | RX discards |
 | :--- | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
-| Idle | 300 | 5,712 | 1.1% | 24.1% | 40.1 °C (37.1-42.1) | 130.6 KiB | 1.102 ms | 1.837 ms | 30.09 µs | 0 |
-| Mixed | 300 | 11,949 | 1.2% | 24.7% | 43.1 °C (41.1-44.1) | 130.6 KiB | 1.283 ms | 2.324 ms | 30.02 µs | 0 |
-| Stress | 300 | 17,134 | 1.4% | 25.3% | 44.1 °C (43.1-45.1) | 130.6 KiB | 1.327 ms | 2.298 ms | 0.00 µs* | 1 |
+| Idle | 1,200 | 22,848 | 1.1% | 24.1% | 47.1 °C (47.1-47.1) | 130.4 KiB | 1.828 ms | 1.933 ms | 30.09 µs | 0 |
+| Mixed | 1,200 | 47,796 | 1.2% | 24.8% | 47.1 °C (47.1-47.1) | 130.4 KiB | 1.315 ms | 2.345 ms | 30.02 µs | 0 |
+| Stress | 1,200 | 67,044 | 1.4% | 25.2% | 47.1 °C (47.1-48.1) | 130.4 KiB | 1.328 ms | 2.289 ms | 0.00 µs* | 2 |
 
-*\*In stress, the calibration-gate kernel (`30.36 µs` median) already uses the active normalization and its score is reused directly, so the separate `infer_us` stage is skipped (`0.00 µs` median).*
+*\*In stress, the calibration-gate kernel (`29.49 µs` median) already uses the active normalization and its score is reused directly, so the separate `infer_us` stage is skipped (`0.00 µs` median).*
 
-![Isolated 3 x 75 s synthetic frame replay matrix](../results/fp32/fig11_raw_matrix.png)
+![Pre-warmed 3 x 5 min synthetic frame replay matrix](../results/fp32/fig11_raw_matrix.png)
 
-Across all 900 measured windows, firmware stayed `LOCKED_CLEAN` with zero SPSC ring drops, zero token-bucket sheds, zero window overflows, constant `130.6 KiB` minimum free internal heap (`39.5%` RAM utilization), and maximum total compute time `2.324 ms` (`0.93%` of the 250 ms window deadline). Because these runs last 75 s with radio disabled and include synthetic source and UART overhead, they verify receive-path stability rather than long-term thermal equilibrium or RF power draw.
+Across all 3,600 measured windows (`15 min`), firmware stayed `LOCKED_CLEAN` with zero SPSC ring drops, zero token-bucket sheds, zero window overflows, constant `130.4 KiB` minimum free internal heap (`39.6%` RAM utilization), flat `47.1 °C` median die temperature across all three workloads (`47.1 °C` constant during Idle and Mixed; `47.1-48.1 °C` with `p95 = 47.1 °C` during Stress), and maximum total compute time `2.345 ms` (`0.94%` of the 250 ms window deadline). With Core 1 load rising by only `1.1` percentage points from Idle (`24.1%`) to Stress (`25.2%`), attack traffic does not heat the chip once cold-start warm-up is removed. Because Wi-Fi RF reception is disabled and CPU load includes the synthetic feeder and UART logging, this test verifies receive-path thermal and memory stability rather than active RF power draw.
 
 ### Timing regimes and binary footprint
 
 Inference latency on ESP32-S3 depends on instruction-cache state and should be compared only inside the same measurement regime:
 
 - **Isolated kernel loop (UART silent, 1,544 Dev vectors, 240 MHz):** **29.81 µs/window** (`tiles.csv`).
-- **Live/lab 250 ms receive pipeline (`logf` warm in Flash I-cache after DSP):** **30.09 µs** (idle) and **30.02 µs** (mixed), with gate pass **30.35-30.36 µs** (`raw_matrix.csv`).
+- **Live/lab 250 ms receive pipeline (`logf` warm in Flash I-cache after DSP):** **30.09 µs** (idle) and **30.02 µs** (mixed), with gate pass **29.49 µs** (`raw_matrix.csv`).
 - **Per-row UART feature replay (`printf`/`strtof` between rows evicts `logf` from I-cache):** **67.83 µs** median / **67.89 µs** p95 (`parity.json`).
 
 The production `v1.0.0` ELF occupies **806,160 bytes** (`787.27 KiB`, 41.0% of the 1,920 KiB factory slot, leaving `1,132.7 KiB` free), **575,284 B** `.text`, **112,688 B** `.rodata`, and **243,335 / 341,760 B** (71.2%) static DIRAM. Strict C17 host tests pass all parity checks (max FP32 error `1.907e-6`) and `20/20` edge-case tests; ESP32-S3 QEMU checks confirm bit-exact INT16/INT8 reference parity, test-vector parity, NVS calibration, and window/SSID tracking. Emulator cycle counts are excluded from hardware latency comparisons.

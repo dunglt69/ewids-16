@@ -2,23 +2,31 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-CASES = [("idle", 300), ("mixed", 300), ("stress", 300)]
+CASE_NAMES = ("idle", "mixed", "stress")
 
 
-def read(folder, case, n):
+def _fmt_duration(seconds: float) -> str:
+    if seconds >= 120 and abs(seconds % 60) < 1e-6:
+        return f"{int(round(seconds / 60))} min"
+    return f"{int(round(seconds))} s"
+
+
+def read(folder, case, expected_n=None):
     lines = (folder / (case + ".log")).read_text().splitlines()
     records = pd.DataFrame(
         json.loads(s.partition(":")[2]) for s in lines if s.startswith("@EWIDS_TELEM:")
     )
     end = [s for s in lines if s.startswith("@LAB_END:")]
-    if len(end) != 1 or len(records) != 40 + n:
-        raise ValueError(f"{case}: incomplete run")
+    n = len(records) - 40
+    if len(end) != 1 or n < 300 or (expected_n is not None and n != expected_n):
+        raise ValueError(f"{case}: incomplete run (n={n}, expected={expected_n})")
     frames, late = map(int, end[0].split(":")[1].split(","))
     np.testing.assert_array_equal(records.win, np.arange(n + 40))
     np.testing.assert_array_equal(
@@ -73,20 +81,55 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--windows", type=int, default=None)
     args = p.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
+
+    prewarm_label = None
+    if (args.source / "prewarm.log").is_file():
+        pw_df, pw_row = read(args.source, "prewarm")
+        prewarm_label = _fmt_duration(pw_row["duration_s"])
+        print(
+            f"[PREWARM] {pw_row['windows']} windows ({prewarm_label}), "
+            f"temp {pw_df.temp_c.iloc[0]:.1f} -> {pw_df.temp_c.iloc[-1]:.1f} C "
+            f"(med {pw_row['temp_c_median']:.1f} C)"
+        )
+
+    loaded = []
+    expected_n = args.windows
+    for case in CASE_NAMES:
+        df, row = read(args.source, case, expected_n=expected_n)
+        if expected_n is None:
+            expected_n = row["windows"]
+        loaded.append((case, df, row))
+
+    dur_label = _fmt_duration(expected_n * 0.25)
+    titles = [
+        f"Normal traffic · {dur_label}",
+        f"Mixed trace · {dur_label}",
+        f"Attack windows · {dur_label}",
+    ]
+
     fig, axes = plt.subplots(
         3, 3, figsize=(12, 6.4), sharex="col", sharey="row", layout="constrained"
     )
     summary = []
-    for col, (case, n) in enumerate(CASES):
-        df, row = read(args.source, case, n)
+    all_temp = np.concatenate([df.temp_c.to_numpy(float) for _, df, _ in loaded])
+    all_cpu1 = np.concatenate([df.cpu1_pct.to_numpy(float) for _, df, _ in loaded])
+    all_heap = np.concatenate([df.sram_kb.to_numpy(float) for _, df, _ in loaded])
+
+    t_mid = 0.5 * (float(all_temp.min()) + float(all_temp.max()))
+    t_half = max(6.0, 0.5 * (float(all_temp.max()) - float(all_temp.min())) + 2.5)
+    temp_ylim = (math.floor(t_mid - t_half), math.ceil(t_mid + t_half))
+    cpu_ylim = (0.0, max(32.0, math.ceil(float(all_cpu1.max()) + 4.5)))
+    heap_med = float(np.median(all_heap))
+    heap_ylim = (heap_med - 6.0, heap_med + 6.0)
+
+    for col, (case, df, row) in enumerate(loaded):
         summary.append(row)
-        t = (df.win + 1 - 40) / 240
+        t = (df.win + 1 - 40) / 240.0
         axes[0, col].set_title(
-            ["Normal traffic · 75 s", "Mixed trace · 75 s", "Attack windows · 75 s"][
-                col
-            ],
+            titles[col],
             color="#00376F",
             weight="bold",
             fontsize=11,
@@ -100,8 +143,8 @@ def main():
         ):
             ax = axes[i, col]
             if i == 1:
-                ax.plot(t, df.cpu0_pct, lw=0.7, color="#CA8327", label="Core 0")
-            ax.plot(t, df[key], lw=0.8, color=color, label="Core 1")
+                ax.plot(t, df.cpu0_pct, lw=0.75, color="#CA8327", label="Core 0")
+            ax.plot(t, df[key], lw=0.85, color=color, label="Core 1")
             if col == 0:
                 ax.set_ylabel(title)
             if i == 2:
@@ -109,16 +152,26 @@ def main():
             ax.grid(axis="y", lw=0.5, alpha=0.3)
             ax.spines[["top", "right"]].set_visible(False)
             ax.tick_params(labelsize=8)
-    axes[1, 0].legend(loc="best", ncol=2, fontsize=7)
+    axes[0, 0].set_ylim(*temp_ylim)
+    axes[1, 0].set_ylim(*cpu_ylim)
+    axes[2, 0].set_ylim(*heap_ylim)
+    axes[1, 0].legend(loc="best", ncol=2, fontsize=7.5)
+
+    mode_str = (
+        f"Pre-warmed ({prewarm_label}) synthetic frame replay"
+        if prewarm_label
+        else "Offline synthetic frame replay"
+    )
     fig.suptitle(
-        "ESP32-S3   /   Offline synthetic frame replay   •   Channel 6   •   250 ms windows",
-        fontsize=13,
+        f"ESP32-S3   /   {mode_str}   •   Channel 6   •   250 ms windows",
+        fontsize=12.5,
         color="#00376F",
         weight="bold",
     )
     pd.DataFrame(summary).to_csv(args.output / "raw_matrix.csv", index=False)
     for ext in ("pdf", "png"):
-        fig.savefig(args.output / f"fig11_raw_matrix.{ext}", dpi=240)
+        fig.savefig(args.output / f"fig11_raw_matrix.{ext}", dpi=300)
+    plt.close(fig)
 
 
 if __name__ == "__main__":

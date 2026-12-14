@@ -7,7 +7,7 @@ import struct
 from pathlib import Path
 
 
-def prepare(source, target):
+def prepare(source, target, windows_count=1200, prewarm_windows=2880):
     import hashlib
 
     digest_file = Path(__file__).resolve().parents[1] / "results/device/fixture.sha256"
@@ -62,6 +62,8 @@ def prepare(source, target):
         starts.append(starts[-1] + len(w))
     (target / "frames.bin").write_bytes(b"".join(windows))
     (target / "fixture.h").write_text(
+        f"#define EWIDS_LAB_WINDOWS {int(windows_count)}U\n"
+        f"#define EWIDS_LAB_PREWARM_WINDOWS {int(prewarm_windows)}U\n"
         "static const unsigned offsets[] = {" + ",".join(map(str, starts)) + "};\n"
         "static const unsigned stress[] = {" + ",".join(map(str, sorted(attack))) + "};\n"
     )
@@ -79,6 +81,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--windows", type=int, default=1200)
+    parser.add_argument("--prewarm-windows", type=int, default=2880)
     args = parser.parse_args()
     fw = args.destination / "firmware"
     shutil.copytree(
@@ -87,7 +91,7 @@ if __name__ == "__main__":
         ignore=shutil.ignore_patterns("build", "sdkconfig", "sdkconfig.old", "managed_components"),
     )
     main = fw / "main"
-    prepare(args.fixture, main)
+    prepare(args.fixture, main, windows_count=args.windows, prewarm_windows=args.prewarm_windows)
     shutil.copyfile(Path(__file__).with_name("lab_source.inc"), main / "lab_source.inc")
     replace(main / "CMakeLists.txt", "    SRCS", '    EMBED_FILES "frames.bin"\n    SRCS')
     replace(main / "wifi_sniffer.c", "esp_wifi_set_promiscuous(true)", "esp_wifi_set_promiscuous(false)")

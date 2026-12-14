@@ -28,7 +28,7 @@ EWIDS-16 is a standalone passive 2.4 GHz IEEE 802.11 Layer-2 intrusion detection
 ## Why FP32 Outperforms INT16/INT8 on ESP32-S3
 
 > [!NOTE]
-> Integer quantization shrinks EWIDS-16's 1,024 matrix coefficients by 2 to 3 KiB, but runs **48% to 62% slower** than two-row tiled FP32 on ESP32-S3 at 240 MHz. With `1,132.7 KiB` of free app Flash (`41.0%` used) and `130.6 KiB` of free internal heap, deploying FP32 gives lower latency and exact floating-point score fidelity.
+> Integer quantization shrinks EWIDS-16's 1,024 matrix coefficients by 2 to 3 KiB, but runs **48% to 62% slower** than two-row tiled FP32 on ESP32-S3 at 240 MHz. With `1,132.7 KiB` of free app Flash (`41.0%` used) and `130.4 KiB` of free internal heap, deploying FP32 gives lower latency and exact floating-point score fidelity.
 
 ![ESP32-S3 Kernel Latency and Memory Headroom](figures/fig06_esp32s3_cycles_simd_and_memory.png)
 
@@ -81,9 +81,9 @@ Replaying all 3,720 AWID3 calibration, Dev, and Test feature vectors over UART t
 
 ### Receive-path load & resource footprint
 
-- **Binary & memory ([verification.json](results/fp32/verification.json)):** `806,160 B` (`787.27 KiB`, `41.0%` of the 1,920 KiB app slot), `243,335 / 341,760 B` (`71.2%`) static DIRAM, flat **`130.6 KiB`** minimum free internal heap (`39.5%` RAM used).
-- **3 x 75 s isolated synthetic frame replays ([raw_matrix.csv](results/fp32/raw_matrix.csv)):** `900 / 900` windows `LOCKED_CLEAN`, zero SPSC drops/sheds/overflows, `win_us` p95 of **`1.102 ms`** (idle), **`1.283 ms`** (mixed), and **`1.327 ms`** (stress; max `2.324 ms` vs 250 ms deadline).
-- **Separated timing regimes:** Isolated UART-free kernel **`29.81 µs`** (`tiles.csv`); 250 ms receive-pipeline inference **`30.09 µs`** (idle) / **`30.02 µs`** (mixed; stress reuses the `30.36 µs` gate pass); per-row UART replay **`67.83 µs`** median (`printf`/`strtof` evicts `logf` from Flash I-cache between rows).
+- **Binary & memory ([verification.json](results/fp32/verification.json)):** `806,160 B` (`787.27 KiB`, `41.0%` of the 1,920 KiB app slot), `243,335 / 341,760 B` (`71.2%`) static DIRAM, flat **`130.4 KiB`** minimum free internal heap (`39.6%` RAM used).
+- **Pre-warmed 3 x 5 min isolated synthetic frame replays ([raw_matrix.csv](results/fp32/raw_matrix.csv)):** After a 12-minute thermal pre-warm (`42.1 -> 47.1 °C`), all **`3,600 / 3,600`** measured windows stayed `LOCKED_CLEAN` at steady **`47.1 °C`** median across `idle` (`47.1 °C`), `mixed` (`47.1 °C`), and `stress` (`47.1-48.1 °C`), with zero SPSC drops/sheds/overflows and `win_us` p95 of **`1.828 ms`** (idle), **`1.315 ms`** (mixed), and **`1.328 ms`** (stress; max `2.345 ms` vs 250 ms deadline).
+- **Separated timing regimes:** Isolated UART-free kernel **`29.81 µs`** (`tiles.csv`); 250 ms receive-pipeline inference **`30.09 µs`** (idle) / **`30.02 µs`** (mixed; stress reuses the `29.49 µs` gate pass); per-row UART replay **`67.83 µs`** median (`printf`/`strtof` evicts `logf` from Flash I-cache between rows).
 
 ![ESP32-S3 Isolated Synthetic Frame Replay Load Matrix](results/fp32/fig11_raw_matrix.png)
 
@@ -125,9 +125,17 @@ Full KiCad schematic, BOM, pinout, and 0-error ERC report are in [docs/HARDWARE.
 
 ## Quick Start
 
-### Build and flash firmware
+### 1. Flash prebuilt firmware (no ESP-IDF required)
 
-Use ESP-IDF (`v5.x`) targeting `esp32s3`:
+Download `ewids16-esp32s3-v1.0.0-merged.bin` and `SHA256SUMS` from [Releases](https://github.com/dunglt69/ewids-16/releases) and flash at offset `0x0`:
+
+```sh
+esptool --chip esp32s3 -p PORT -b 460800 --before default_reset --after hard_reset \
+  write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
+  0x0 ewids16-esp32s3-v1.0.0-merged.bin
+```
+
+Or build from source with ESP-IDF (`v5.x`):
 
 ```sh
 cd firmware
@@ -138,13 +146,27 @@ idf.py -p PORT flash monitor
 
 After initial cold calibration (24 clean windows), sending `STATUS` at 115200 baud returns `fw="1.0.0"`, `model="EWIDS-16 FP32"`, and `mode=0` (`LIVE`).
 
-### Run offline verification
+### 2. Python environment & offline verification
 
 ```sh
+python -m venv .venv
+source .venv/bin/activate          # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -e .
+
 python -m unittest discover -s tests -v
 make host-test
 make rx-trace
 ```
+
+### 3. Reproduce benchmarks, figures, and board profiling
+
+```sh
+export EWIDS_DATA_DIR=/path/to/derived_awid3_parquet
+make benchmark
+make figures
+```
+
+Full step-by-step instructions for AWID3 feature extraction, 22-model multi-seed protocols, QEMU verification, pre-warmed `3 x 5 min` receive-path replay, and UART parity checks are documented in [docs/REPRODUCING.md](docs/REPRODUCING.md).
 
 ---
 
@@ -157,7 +179,7 @@ ewids-16/
 ├── tools/             # Deterministic FP32 export, UART hardware replay, synthetic lab harness, RX scorer
 ├── tests/             # Regression tests for splits, calibration locks, exports, and release evidence
 ├── hardware/          # KiCad schematic, BOM, netlist, and ERC report (0 errors)
-├── results/           # Locked hardware parity, 3x75s load matrix, and multi-seed benchmark CSV/JSONs
+├── results/           # Locked hardware parity, 3x5 min load matrix, and multi-seed benchmark CSV/JSONs
 ├── figures/           # Publication-ready PNG/PDF figures (reproducible via `make figures`)
 └── docs/              # Technical documentation
 ```

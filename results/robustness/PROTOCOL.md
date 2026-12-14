@@ -181,3 +181,14 @@ QAT INT16 rule. Check calibration decisions, score tolerances, host and QEMU,
 and repeat the three 75 s raw-frame checks as for the wider build.
 Restore 1.0.5 if a gate fails. Use the same recordings as earlier evaluations.
 These are engineering checks on known data, not a new blind performance study.
+
+## 2026-12-14 · Thermal-equilibrium 3 x 5 min receive-path matrix (v1.0.0)
+
+Motivation: the prior `3 x 75 s` acceptance replay ran sequentially from a cold chip with 10 s pauses (`idle` 37.1-42.1 °C, `mixed` 41.1-44.1 °C, `stress` 43.1-45.1 °C), confounding warm-up time with workload intensity even though Core 1 load differed by only 1.2 percentage points.
+
+Protocol (locked before execution on `COM10`):
+- Use the production `v1.0.0` FP32 (`16-16-8-16-16`, seed 42, `tau = 9.604947`) receive pipeline and verified 75 s synthetic PCAP fixture (`results/device/fixture.sha256`), with Wi-Fi radio RX and NVS writes disabled.
+- Thermal pre-warm: run `2,880` continuous 250 ms normal-traffic windows (`12 min`, preceded by 40 warm-up windows) on Channel 6 so the ESP32-S3 die and PCB reach thermal equilibrium before measured profiles begin.
+- Measured profiles: run `idle` (normal windows), `mixed` (full mixed trace), and `stress` (attack windows) for matched durations of `1,200` measured windows (`300 s` = 5 min) each (preceded by 40 warm-up windows), separated only by a `0.25 s` hardware reset pulse so the chip does not cool between profiles.
+- Acceptance gates: `1,200 / 1,200` measured windows per profile (`3,600 / 3,600` total) in `LOCKED_CLEAN`, zero sequence gaps, zero SPSC drops / flood sheds / window overflows, every `win_us < 250,000 us`, constant internal free heap, and production `v1.0.0` (`LIVE`, `mode=0`) restored and verified on `COM10` immediately afterward.
+- Scope: evaluates steady-state receive-path thermal, CPU, memory, and timing stability under controlled offline replay; does not alter model weights, threshold, or AWID3 accuracy claims, and does not measure active RF power draw.

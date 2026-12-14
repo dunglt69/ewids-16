@@ -74,7 +74,7 @@ class Fp32ReleaseTests(unittest.TestCase):
         df = pd.read_csv(OUT / "raw_matrix.csv")
         self.assertEqual(list(df["case"]), ["idle", "mixed", "stress"])
         for row in df.itertuples():
-            self.assertEqual(row.windows, 300)
+            self.assertEqual(row.windows, 1200)
             self.assertEqual(row.win_us_n, row.windows)
             self.assertEqual(row.drops_end + row.shed_end + row.win_ovf_end, 0)
             self.assertTrue(0 < row.win_us_p95 <= row.win_us_max < 250000)
