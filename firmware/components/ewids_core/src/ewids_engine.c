@@ -188,6 +188,23 @@ bool ewids_core0_parse_and_push_on_channel(
     ev.fc_subtype = (b0 >> 4) & 0x0FU;
     ev.fc_flags   = b1;
 
+    /* A short control frame (e.g. ACK) is legal. Never treat a partial
+     * management/data header as a usable observation for calibration. */
+    uint32_t hdr_len = 24U;
+    if (ev.fc_type == 2U) {
+        if ((ev.fc_flags & 0x03U) == 0x03U) hdr_len += 6U;
+        if (ev.fc_subtype & 0x08U) {
+            hdr_len += 2U;
+            if (ev.fc_flags & 0x80U) hdr_len += 4U;
+        }
+    }
+    if ((ev.fc_type == 0U || ev.fc_type == 2U) && cap_len < hdr_len) {
+        ev.fc_type = 3U;
+        rb->slots[head] = ev;
+        atomic_store_explicit(&rb->head, next_head, memory_order_release);
+        return true;
+    }
+
     uint16_t dur_raw = (uint16_t)payload[2] | ((uint16_t)payload[3] << 8);
     if ((dur_raw & 0x8000U) == 0U) {
         ev.nav_duration_us = dur_raw & 0x7FFFU;
@@ -202,7 +219,7 @@ bool ewids_core0_parse_and_push_on_channel(
         ev.ta_hash = hash_mac_slot(ev.ta_mac, 6U);
     }
 
-    if ((ev.fc_type == 0U || ev.fc_type == 2U) && cap_len >= 24U) {
+    if (ev.fc_type == 0U || ev.fc_type == 2U) {
         const uint8_t* bssid_ptr = &payload[16];
         if (ev.fc_type == 2U) {
             uint8_t ds = ev.fc_flags & 0x03U;
@@ -273,11 +290,6 @@ bool ewids_core0_parse_and_push_on_channel(
             ev.ie_total_len = (total_ie_len <= 0xFFFFU) ? (uint16_t)total_ie_len : 0xFFFFU;
         }
     } else if (ev.fc_type == 2U && (ev.fc_flags & 0x40U) == 0U) {
-        uint32_t hdr_len = 24U;
-        if ((ev.fc_flags & 0x03U) == 0x03U) hdr_len += 6U;
-        if ((ev.fc_subtype & 0x08U) != 0U)  hdr_len += 2U;
-        if ((ev.fc_flags & 0x80U) != 0U)    hdr_len += 4U;
-
         if ((uint32_t)cap_len >= hdr_len + 15U) {
             const uint8_t* llc = &payload[hdr_len];
             if (llc[0] == 0xAAU && llc[1] == 0xAAU && llc[2] == 0x03U &&
@@ -1487,7 +1499,9 @@ void ewids_core1_process_window(
     x[EWIDS_FEAT_EAPOL_HANDSHAKE_ASYM]  = (float)(n_assoc_req + n_m1) / (float)(n_m2 + 1U);
 
     /* Reuse the gate score when this window does not change normalization. */
-    const bool gate_ran = valid_pkts > 0U && (ctx->backup_valid || ctx->cal_state == EWIDS_CAL_LOCKED_CLEAN);
+    /* After a rejected cold calibration the restored training reference
+     * must also guard slow tracking. Only a first fit has no reference. */
+    const bool gate_ran = valid_pkts > 0U && (ctx->backup_valid || ctx->calibrated);
     float pre_cal_risk = 0.0f;
     bool normalization_changed = false;
     if (gate_ran) {
@@ -1508,7 +1522,7 @@ void ewids_core1_process_window(
     if (valid_pkts == 0U)                             unclean_flags |= EWIDS_UNCLEAN_NO_VALID_RX;
     out_res->unclean_flags = unclean_flags;
 
-    /* No usable frames contribute to neither clean nor contaminated counts. */
+    /* Windows without usable frames increment neither calibration counter. */
     if (calibrating && valid_pkts > 0U) {
         if (window_is_clean) {
             for (uint32_t k = 0; k < EWIDS_SUBTYPE_BINS; ++k) ctx->calib_subtype_hist[k] += cur_hist48[k];

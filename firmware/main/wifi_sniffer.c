@@ -55,6 +55,11 @@ static void sniffer_rx_cb(void* buf, wifi_promiscuous_pkt_type_t type) {
         cap_len = (c->sig_len > EWIDS_CTRL_DATA_CAP_LEN) ? (uint16_t)EWIDS_CTRL_DATA_CAP_LEN : (uint16_t)c->sig_len;
     }
 
+    /* ESP-IDF sig_len includes four FCS bytes. Keep the on-air length
+     * for airtime, but never expose any of the FCS as MAC bytes. */
+    const uint16_t mac_len = c->sig_len > 4U ? (uint16_t)(c->sig_len - 4U) : 0U;
+    if (cap_len > mac_len) cap_len = mac_len;
+
     (void)ewids_core0_parse_and_push_on_channel(
         s_rb,
         (uint64_t)esp_timer_get_time(),

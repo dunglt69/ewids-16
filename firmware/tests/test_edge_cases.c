@@ -200,6 +200,22 @@ int main(void) {
         uint32_t np = drain_ring(&rb, win, 512, NULL);
         ewids_core1_process_window(&ctx, win, np, ts, 0, &res);
         if (!result_is_finite(&res, &ctx)) ok = false;
+        /* Partial 802.11 headers must not count towards a clean calibration. */
+        ewids_ring_init(&rb);
+        ewids_dsp_init(&ctx);
+        const uint8_t types[] = { 0x80, 0x08, 0x88, 0x88 };
+        const uint16_t lengths[] = { 23, 23, 25, 31 };
+        for (size_t i = 0; i < sizeof(types); ++i) {
+            uint8_t partial[32] = { types[i], i == 3 ? 3 : 0 };
+            ewids_core0_parse_and_push(&rb, ts, -60, -95, 12, 0, 0, lengths[i], partial, lengths[i]);
+        }
+        np = drain_ring(&rb, win, 512, NULL);
+        ewids_core1_process_window(&ctx, win, np, ts, 0, &res);
+        if (np != 4U || res.valid_pkt_count || ctx.cal_clean_wins || ctx.cal_contaminated_wins) ok = false;
+        uint8_t ack[10] = { 0xD4 };
+        ewids_core0_parse_and_push(&rb, ts, -60, -95, 12, 0, 0, sizeof(ack), ack, sizeof(ack));
+        np = drain_ring(&rb, win, 512, NULL);
+        if (np != 1U || win[0].fc_type != 1U) ok = false;
         printf("[EDGE-02] Malformed Lengths, RSN Fuzz & WDS ToDS/FromDS: -> %s\n", ok ? "PASS" : "FAIL");
         if (ok) passed++;
     }
@@ -669,6 +685,17 @@ int main(void) {
         ewids_core1_process_window(&ctx, NULL, 0U, frame.timestamp_us + EWIDS_WINDOW_US, 1U, &res);
         ok = ok && !res.cycles_risk_gate && res.cycles_fp32 && !res.is_alert &&
              res.raw_score == ewids_score_fp32(ctx.z16_norm);
+        /* A rejected first calibration still has the training reference. */
+        ewids_dsp_init(&ctx);
+        ewids_pkt_event_t bad = { .fc_type = 0U, .fc_subtype = 12U, .rate_half_mbps = 12U };
+        for (uint32_t i = 0; i < 3U; ++i) {
+            bad.timestamp_us = 54000000ULL + i * EWIDS_WINDOW_US;
+            ewids_core1_process_window(&ctx, &bad, 1U, bad.timestamp_us, i, &res);
+        }
+        ok = ok && ctx.cal_state == EWIDS_CAL_REJECTED_CONTAMINATED && ctx.calibrated && !ctx.backup_valid;
+        frame.timestamp_us = bad.timestamp_us + EWIDS_WINDOW_US;
+        ewids_core1_process_window(&ctx, &frame, 1U, frame.timestamp_us, 3U, &res);
+        ok = ok && res.cycles_risk_gate && res.raw_score == ewids_score_fp32(ctx.z16_norm);
         printf("[EDGE-19] Single score when scaling is unchanged: -> %s\n", ok ? "PASS" : "FAIL");
         if (ok) passed++;
     }
