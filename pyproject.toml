@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ewids"
-version = "1.0.0"
+version = "1.0.1"
 description = "EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3"
 readme = "README.md"
 license = { text = "Apache-2.0" }

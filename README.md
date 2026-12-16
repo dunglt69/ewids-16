@@ -21,14 +21,14 @@ EWIDS-16 is a standalone passive 2.4 GHz IEEE 802.11 Layer-2 intrusion detection
 - **Core 0 (`PRO_CPU`) passive capture:** Sniffs 2.4 GHz channels 1 to 13 in `WIFI_MODE_NULL`, inspects Layer-2 headers only (up to 512 B for management/RSN frames, 64 B for control/data), rate-limits floods with a token bucket, and passes compact events across a 512-slot lock-free SPSC ring buffer.
 - **Core 1 (`APP_CPU`) DSP front end:** Groups events into timestamp-aligned 250 ms windows per channel, maintains a 32-BSSID state table, and computes 16 features across four planes (management dynamics, BSSID/RSN/TSF integrity, RSSI 3-pt Median + gated Dual-IIR / 64-pt Hann-FFT / level-2 Haar DWT / Wiener SFM, and airtime/EAPOL asymmetry).
 - **Dual-branch normal-only detector:** Combines whitened Student-t subspace energy (Ledoit-Wolf shrinkage, $\nu = 3$) and a `16-16-8-16-16` denoising autoencoder trained exclusively on normal traffic, followed by a causal spike suppressor $s[t] = 0.75\,a[t] + 0.25\,\min(a[t], a[t-1])$ and threshold `tau = 9.604947` (`FP32_TAU = 9.604947090f`).
-- **Poison-resistant site calibration & local UI:** Re-centers only the 9 ambient traffic features when a clean-window risk gate (`FP32_GATE = 13.020349`) passes, persists a CRC-32 checked 2,400-byte profile in NVS (`profile_fp32`), and drives an I2C OLED (8 s auto-sleep with awake-hold on events), WS2812B LED, and active-low PNP buzzer.
+- **Site calibration and local alerts:** Updates the centers of nine ambient features from accepted windows, stores a 2,400-byte CRC-32 checked profile, and retains a separate 20-byte diagnostic for the most recent rejected run. The OLED sleeps after 8 s of inactivity. Alerts also drive a WS2812B LED and a PNP buzzer circuit.
 
 ---
 
 ## Why FP32 Outperforms INT16/INT8 on ESP32-S3
 
 > [!NOTE]
-> Integer quantization shrinks EWIDS-16's 1,024 matrix coefficients by 2 to 3 KiB, but runs **48% to 62% slower** than two-row tiled FP32 on ESP32-S3 at 240 MHz. With `1,132.7 KiB` of free app Flash (`41.0%` used) and `130.4 KiB` of free internal heap, deploying FP32 gives lower latency and exact floating-point score fidelity.
+> Integer weights save 2,048–2,924 B. In the isolated ESP32-S3 test, the INT16 and INT8 implementations took 48%–62% longer than two-row FP32. The current build has 1,129.9 KiB free in the application partition.
 
 ![ESP32-S3 Kernel Latency and Memory Headroom](figures/fig06_esp32s3_cycles_simd_and_memory.png)
 
@@ -81,9 +81,9 @@ Replaying all 3,720 AWID3 calibration, Dev, and Test feature vectors over UART t
 
 ### Receive-path load & resource footprint
 
-- **Binary & memory ([verification.json](results/fp32/verification.json)):** `806,160 B` (`787.27 KiB`, `41.0%` of the 1,920 KiB app slot), `243,335 / 341,760 B` (`71.2%`) static DIRAM, flat **`130.4 KiB`** minimum free internal heap (`39.6%` RAM used).
-- **Pre-warmed 3 x 5 min isolated synthetic frame replays ([raw_matrix.csv](results/fp32/raw_matrix.csv)):** After a 12-minute thermal pre-warm (`42.1 -> 47.1 °C`), all **`3,600 / 3,600`** measured windows stayed `LOCKED_CLEAN` at steady **`47.1 °C`** median across `idle` (`47.1 °C`), `mixed` (`47.1 °C`), and `stress` (`47.1-48.1 °C`), with zero SPSC drops/sheds/overflows and `win_us` p95 of **`1.828 ms`** (idle), **`1.315 ms`** (mixed), and **`1.328 ms`** (stress; max `2.345 ms` vs 250 ms deadline).
-- **Separated timing regimes:** Isolated UART-free kernel **`29.81 µs`** (`tiles.csv`); 250 ms receive-pipeline inference **`30.09 µs`** (idle) / **`30.02 µs`** (mixed; stress reuses the `29.49 µs` gate pass); per-row UART replay **`67.83 µs`** median (`printf`/`strtof` evicts `logf` from Flash I-cache between rows).
+- **Build resources ([verification.json](results/fp32/verification.json))** — 809,056 B (790.09 KiB, 41.15% of a 1,920 KiB partition) and 243,383 / 341,760 B (71.21%) static DIRAM.
+- **Earlier lab measurements, pre-warmed 3 x 5 min isolated synthetic frame replays ([raw_matrix.csv](results/fp32/raw_matrix.csv)):** After a 12-minute thermal pre-warm (`42.1 -> 47.1 °C`), all **`3,600 / 3,600`** measured windows stayed `LOCKED_CLEAN` at steady **`47.1 °C`** median across `idle` (`47.1 °C`), `mixed` (`47.1 °C`), and `stress` (`47.1-48.1 °C`), with zero SPSC drops/sheds/overflows and `win_us` p95 of **`1.828 ms`** (idle), **`1.315 ms`** (mixed), and **`1.328 ms`** (stress; max `2.345 ms` vs 250 ms deadline).
+- **Scoring latency** — The board took 70.43 µs median and 70.50 µs p95 in the per-vector UART replay. Earlier measurements were 29.81 µs for the isolated kernel and 30.09 / 30.02 µs in the idle / mixed synthetic receive pipeline. The UART figure excludes serial transfer time. See [measurement conditions](docs/BENCHMARKS.md).
 
 ![ESP32-S3 Isolated Synthetic Frame Replay Load Matrix](results/fp32/fig11_raw_matrix.png)
 
@@ -114,7 +114,9 @@ TEMPERATURE: 42 C
 ```
 
 - **Short `BOOT` press:** wakes the OLED for 8 s or mutes an active alarm.
-- **Hold `BOOT` >= 2.5 s:** triggers clean-window baseline recalibration (saved to NVS on pass; auto-rollback on contamination).
+- **Hold `BOOT` for at least 2.5 s** to request 40 accepted windows. This is 10 s of accepted traffic, plus time for skipped windows. Four contaminated windows cancel the update. On failure the OLED shows the last reason and channel. Send `STATUS` for any saved `LAST_CAL_REJECT` event, even after reboot. The event is historical. Check `cal` in the status row for the current state.
+
+In [three live UART requests](results/fp32/site_calibration.json) using `CAL:40`, the device saved all three profiles and excluded 20, 20 and 12 low-score shared-name windows respectively. See [site calibration](docs/ARCHITECTURE.md) for the exclusion limit and rollback rules.
 - Network identity lines remain blank while idle; die temperature rounds to whole degrees on OLED while UART preserves calibrated fractional readings.
 
 </details>
@@ -125,17 +127,24 @@ Full KiCad schematic, BOM, pinout, and 0-error ERC report are in [docs/HARDWARE.
 
 ## Quick Start
 
-### 1. Flash prebuilt firmware (no ESP-IDF required)
+### 1. Install firmware
 
-Download `ewids16-esp32s3-v1.0.0-merged.bin` and `SHA256SUMS` from [Releases](https://github.com/dunglt69/ewids-16/releases) and flash at offset `0x0`:
+Download the matching image and `SHA256SUMS` from [v1.0.1](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.1). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
+
+| Installation | Image | Offset | Effect on calibration |
+| --- | --- | --- | --- |
+| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.1-app.bin` | `0x10000` | Preserves NVS |
+| Fresh installation | `ewids16-esp32s3-v1.0.1-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
+
+For example, update only the application on a compatible board using ESP-IDF 5.4 and replace PORT with your serial port.
 
 ```sh
-esptool --chip esp32s3 -p PORT -b 460800 --before default_reset --after hard_reset \
-  write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x0 ewids16-esp32s3-v1.0.0-merged.bin
+esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.1-app.bin
 ```
 
-Or build from source with ESP-IDF (`v5.x`):
+See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.1/FLASHING.md) for fresh installation and verification instructions.
+
+To build the current firmware with ESP-IDF 5.4 on a fresh board, run
 
 ```sh
 cd firmware
@@ -144,7 +153,7 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
-After initial cold calibration (24 clean windows), sending `STATUS` at 115200 baud returns `fw="1.0.0"`, `model="EWIDS-16 FP32"`, and `mode=0` (`LIVE`).
+After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.1"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
 
 ### 2. Python environment & offline verification
 
@@ -200,13 +209,13 @@ ewids-16/
 **Le Tri Dung**  
 School of Electrical and Electronic Engineering, Hanoi University of Science and Technology
 
-Citation metadata is provided in [CITATION.cff](CITATION.cff).
+Citation metadata for the published v1.0.1 release is provided in [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @software{le2026ewids16,
   author      = {Le, Tri Dung},
   title       = {{EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3}},
-  version     = {1.0.0},
+  version     = {1.0.1},
   year        = {2026},
   institution = {School of Electrical and Electronic Engineering, Hanoi University of Science and Technology},
   url         = {https://github.com/dunglt69/ewids-16},

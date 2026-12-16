@@ -4,7 +4,7 @@
 
 ## 1. Execution model
 
-EWIDS-16 v1.0.0 runs across both Xtensa LX7 cores of the ESP32-S3 under FreeRTOS SMP so frame capture stays decoupled from signal processing, scoring, and user I/O.
+EWIDS-16 v1.0.1 runs across both Xtensa LX7 cores of the ESP32-S3 under FreeRTOS SMP so frame capture stays decoupled from signal processing, scoring, and user I/O.
 
 **Core 0 (PRO_CPU): passive Wi-Fi capture**
 
@@ -78,9 +78,17 @@ Because ambient Wi-Fi density varies across sites, on-device calibration re-cent
 
 Cold calibration runs at boot when no valid profile exists in NVS and collects 24 clean windows containing valid frames. Empty windows do not increment clean or contaminated counts. Holding `BOOT` for 2.5 s or sending `CAL:<n>` over UART starts an on-demand recalibration. A window with valid frames is marked clean only if it has zero deauth or disassoc frames, zero trusted-AP anomalies (cloned SSID, TSF rewind, beacon IE length change of 30% or more, PMF downgrade, or unexplained RSSI jump), `ie_rsn_mismatch < 1`, and `eapol_handshake_asym < 3`. During recalibration, the raw anomaly score must also stay at or below `FP32_GATE` (`13.020349`).
 
+A manual request starts a fresh window. Frames captured before the request do not enter the new fit. During channel settling, firmware skips windows with no flags or only RSSI or risk-gate flags. Direct protocol evidence still counts. A shared SSID is compared by length and 32-bit fingerprint. This is a heuristic, and collisions are possible. Older profiles retain their layout and acquire the new fingerprint when the AP is seen again.
+
+With a reference present, an SSID match alone and a raw score below 9.604947 defer the window. Deferred windows contribute neither samples nor contamination, and provisional AP changes are rolled back. At most `n` such windows can be deferred per request. Further matches, corroborating flags or a higher score count as contaminated. A first fit without a reference receives no shared-name deferral.
+
 If contaminated windows reach $\max(3, \lfloor n/10 \rfloor)$, firmware rejects the calibration run and restores the prior profile (or the built-in baseline if none has been saved). Any non-clean reason is reported in the `unclean` bitmask (`EWIDS_UNCLEAN_*` in `ewids_engine.h`).
 
+Holding BOOT is equivalent to `CAL:40` for calibration. Four contaminated windows in total cancel that request. Cold start targets 24 accepted windows and cancels after three. The counters are cumulative. Empty windows can extend the wall time.
+
 Profiles are stored in NVS namespace `ewids_cal` under key `profile_fp32` as a 2,400-byte version-7 blob (`EW16` magic, ambient scaler, AP reference table, subtype histogram, global IE/PMF baseline, and CRC-32). CRC-32 detects accidental flash corruption on load; it does not encrypt or cryptographically authenticate the blob.
+
+The separate 20-byte NVS record `last_reject_v1` stores counters, channel, flags and fallback state without network identifiers. The OLED shows one reason from the final bad window and the combined flags. `STATUS` reports the current state first and then emits `LAST_CAL_REJECT` if available. A later success leaves that history intact. `NVS:ERASE` removes both records. Do not use it for routine troubleshooting.
 
 ## 5. Display, local alerts, and UART CLI
 

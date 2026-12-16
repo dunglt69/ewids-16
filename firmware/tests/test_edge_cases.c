@@ -144,7 +144,7 @@ int main(void) {
     static ewids_pkt_event_t win[512];
     ewids_window_result_t    res;
     int passed = 0;
-    const int total_checks = 20;
+    const int total_checks = 23;
 
     printf("=== EWIDS-16 EDGE-CASE, NOISE & MOBILITY SUITE (%d CHECKS) ===\n", total_checks);
 
@@ -712,6 +712,90 @@ int main(void) {
         }
         bool ok = cli_cal_windows == 32U && cli_channel == 6U;
         printf("[EDGE-20] Complete decimal arguments and bounded calibration: -> %s\n", ok ? "PASS" : "FAIL");
+        if (ok) passed++;
+    }
+
+    /* EDGE-21: transitions cannot train the baseline or hide protocol events. */
+    {
+        ewids_dsp_init(&ctx);
+        ewids_request_calibration(&ctx, 40U);
+        ewids_pkt_event_t pkt = { .fc_type = 1U, .rate_half_mbps = 12U };
+        ewids_on_channel_hop(&ctx, 6U);
+        ewids_core1_process_window(&ctx, &pkt, 1U, 0U, 0U, &res);
+        bool ok = res.in_hop_warmup && ctx.cal_settle_wins == 1U &&
+                  !ctx.cal_clean_wins && !ctx.cal_contaminated_wins;
+        for (uint32_t i = 1; i <= 8; ++i) {
+            pkt.timestamp_us = i * EWIDS_WINDOW_US;
+            pkt.fc_type = i % 2U ? 1U : 0U;
+            pkt.fc_subtype = i % 2U ? 13U : 12U;
+            if (!(i % 2U)) ewids_on_channel_hop(&ctx, i % 4U ? 11U : 6U);
+            ewids_core1_process_window(&ctx, &pkt, 1U, pkt.timestamp_us, i, &res);
+            if (ctx.cal_clean_wins != (i + 1U) / 2U || ctx.cal_contaminated_wins != i / 2U ||
+                (i < 8U && ctx.cal_state != EWIDS_CAL_RUNNING)) ok = false;
+        }
+        ok = ok && ctx.cal_state == EWIDS_CAL_REJECTED_CONTAMINATED &&
+             (ctx.cal_reject_flags & EWIDS_UNCLEAN_DEAUTH_DISAS);
+        ewids_request_calibration(&ctx, 40U);
+        ok = ok && !ctx.cal_reject_flags && !ctx.cal_settle_wins && !ctx.cal_contaminated_wins;
+        printf("[EDGE-21] Calibration transition isolation and cumulative rejection: -> %s\n", ok ? "PASS" : "FAIL");
+        if (ok) passed++;
+    }
+
+    /* EDGE-22: equal short bitmap slots are not proof of a shared SSID.
+     * test-005 and test-070 collide in slot 87. test-174 maps to zero. */
+    {
+        const char* names[][2] = {
+            {"test-005", "test-070"}, {"test-005", "test-005"}, {"test-174", "test-174"}
+        };
+        bool ok = true;
+        for (unsigned k = 0; k < 3; ++k) {
+            ewids_dsp_init(&ctx);
+            ewids_ring_init(&rb);
+            for (unsigned j = 0; j < 2; ++j) {
+                uint8_t buf[512], mac[6] = {2, 3, 4, 5, 6, (uint8_t)(7 + j)};
+                uint64_t ts = 1000000ULL + j * EWIDS_WINDOW_US;
+                uint16_t len = mk_beacon(buf, mac, names[k][j], 1, ts, 10, true, 0);
+                ewids_core0_parse_and_push(&rb, ts, -60, -95, 12, 0, 0, len + 4U, buf, len);
+                if (drain_ring(&rb, win, 512, NULL) != 1U) { ok = false; break; }
+                ewids_core1_process_window(&ctx, win, 1U, ts, j, &res);
+                if (!j) {
+                    if (!ctx.bssid_table[0].active) ok = false;
+                    ctx.bssid_table[0].trusted = 1U;
+                }
+            }
+            if (!!(res.unclean_flags & EWIDS_UNCLEAN_SSID_CLONE) != (k != 0U)) ok = false;
+        }
+        printf("[EDGE-22] SSID slot collision, true match and zero slot: -> %s\n", ok ? "PASS" : "FAIL");
+        if (ok) passed++;
+    }
+
+    /* EDGE-23: same-name windows can neither train an unknown AP into
+     * the profile nor defer rejection indefinitely on a fixed channel. */
+    {
+        ewids_dsp_init(&ctx);
+        ewids_ring_init(&rb);
+        uint8_t buf[512], mac[6] = {2, 3, 4, 5, 6, 7};
+        bool ok = true;
+        for (unsigned w = 0; w < 12; ++w) {
+            uint64_t ts = 1000000ULL + w * EWIDS_WINDOW_US;
+            uint16_t len = mk_beacon(buf, mac, "Lab", 1, ts, (uint16_t)w, true, 0);
+            ewids_core0_parse_and_push(&rb, ts, -60, -95, 12, 0, 0, len + 4U, buf, len);
+            if (drain_ring(&rb, win, 512, NULL) != 1U) { ok = false; break; }
+            ewids_core1_process_window(&ctx, win, 1U, ts, w, &res);
+            if (!w) {
+                ctx.bssid_table[0].trusted = 1U;
+                ctx.cal_state = EWIDS_CAL_LOCKED_CLEAN;
+                ctx.calibrated = true;
+                ewids_request_calibration(&ctx, 8U);
+                mac[5]++;
+            } else {
+                if (res.unclean_flags != EWIDS_UNCLEAN_SSID_CLONE || ctx.cal_clean_wins ||
+                    ctx.bssid_count != 1U || ctx.cal_shared_wins != (w > 8U ? 8U : w) ||
+                    ctx.cal_contaminated_wins != (w > 8U ? w - 8U : 0U)) ok = false;
+            }
+        }
+        ok = ok && ctx.cal_state == EWIDS_CAL_REJECTED_CONTAMINATED;
+        printf("[EDGE-23] Shared SSID exclusion and bounded fallback: -> %s\n", ok ? "PASS" : "FAIL");
         if (ok) passed++;
     }
 

@@ -1,4 +1,4 @@
-# Reproducing EWIDS-16 v1.0.0
+# Reproducing EWIDS-16
 
 This guide covers end-to-end setup and reproduction from a fresh clone: Python environment setup, flashing prebuilt or source-built ESP32-S3 firmware, offline C17/Python/QEMU checks, AWID3 dataset preparation, multi-seed ML benchmarks, figure generation, and ESP32-S3 hardware profiling.
 
@@ -33,18 +33,22 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 ## 2. Firmware installation on ESP32-S3
 
-### Option A: Flash prebuilt merged binary (no ESP-IDF required)
+Download the matching image and `SHA256SUMS` from [v1.0.1](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.1). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
 
-Download `ewids16-esp32s3-v1.0.0-merged.bin` and `SHA256SUMS` from the [GitHub Releases](https://github.com/dunglt69/ewids-16/releases) page, verify the digest, and flash to offset `0x0`:
+| Installation | Image | Offset | Effect on calibration |
+| --- | --- | --- | --- |
+| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.1-app.bin` | `0x10000` | Preserves NVS |
+| Fresh installation | `ewids16-esp32s3-v1.0.1-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
+
+For example, update only the application on a compatible board using ESP-IDF 5.4 and replace PORT with your serial port.
 
 ```sh
-sha256sum -c SHA256SUMS --ignore-missing
-esptool --chip esp32s3 -p "$PORT" -b 460800 --before default_reset --after hard_reset \
-  write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x0 ewids16-esp32s3-v1.0.0-merged.bin
+esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.1-app.bin
 ```
 
-### Option B: Build and flash from source
+See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.1/FLASHING.md) for fresh installation and verification instructions.
+
+### Build and flash from source
 
 With ESP-IDF (`v5.x`) activated in the shell:
 
@@ -55,7 +59,7 @@ idf.py build
 idf.py -p "$PORT" flash monitor
 ```
 
-After initial cold calibration (24 clean windows), sending `STATUS` at 115200 baud returns `fw="1.0.0"`, `model="EWIDS-16 FP32"`, and `mode=0` (`LIVE`).
+After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.1"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
 
 ## 3. Offline verification (no dataset or board required)
 
@@ -70,7 +74,7 @@ make rx-trace
 
 - `unittest` runs all 20 Python checks covering data split invariants, export locks, calibration checks, and release evidence.
 - `audit_normal_only.py --check` verifies all 1,066 locked normal-only calibration records and 3,198 evaluations under `results/robustness/normal_only/`.
-- `make host-test` compiles and executes strict C17 host parity (`test_host_parity.c`) and `20/20` edge-case tests (`test_edge_cases.c`).
+- `make host-test` compiles and executes strict C17 host parity (`test_host_parity.c`) and `23/23` edge-case tests (`test_edge_cases.c`).
 - `make rx-trace` builds `build/score_rx_trace`, which runs the production C17 engine on offline RX traces.
 
 If ESP-IDF and Espressif QEMU are installed, run the combined host C17, ESP32-S3 QEMU, and production firmware build check:
@@ -156,10 +160,10 @@ python tools/summarize_lab.py "$OUT/raw" "$OUT/load" --windows 1200
 
 ### 6.2 Production UART feature replay
 
-Reflash the production firmware from `firmware/` (or the verified v1.0.0 merged binary) onto the board and confirm `STATUS` reports `fw="1.0.0"`, `model="EWIDS-16 FP32"`, and `mode=0` (`LIVE`) before and after replay. Never run production feature parity against the isolated lab image.
+Restore the application built from `firmware/` and check `STATUS` for `fw="1.0.1"`, `model="EWIDS-16 FP32"` and `mode=0` before and after replay. Keep the isolated lab image separate.
 
 ```sh
 python tools/verify_fp32.py "$DATA" "$OUT/replay" --port "$PORT"
 ```
 
-`verify_fp32.py` replays all 698 calibration, 1,544 Dev, and 1,478 Test feature vectors in chronological order without transmitting labels, resetting causal filter history at scenario boundaries and gaps, and returning the board to `LIVE` after each split. It asserts zero decision mismatches against Python, checks the frozen Test vault SHA-256, verifies score agreement (`atol=2e-4, rtol=1e-4`), and writes `results/fp32/parity.json`. Omit `--port` to re-verify saved CSV logs offline. Acceptance gates are documented in [results/robustness/PROTOCOL.md](../results/robustness/PROTOCOL.md).
+`verify_fp32.py` replays all 698 calibration, 1,544 Dev, and 1,478 Test feature vectors in chronological order without transmitting labels, resetting causal filter history at scenario boundaries and gaps, and returning the board to `LIVE` after each split. It asserts zero decision mismatches against Python, checks the frozen Test vault SHA-256, verifies score agreement (`atol=2e-4, rtol=1e-4`), and writes `$OUT/replay/parity.json` alongside the logs. Review the output before replacing any checked-in evidence. Omit `--port` to re-verify saved CSV logs offline. Acceptance gates are documented in [results/robustness/PROTOCOL.md](../results/robustness/PROTOCOL.md).

@@ -3,6 +3,7 @@
  * Kept strictly separated from production firmware/main/ so production flash contains zero test bloat.
  */
 
+#include "nvs_store.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -288,7 +289,32 @@ static void run_simd_and_parity_bench(void) {
     printf("  7. LUT Radix-2 FFT64           : %6" PRIu32 " cycles (%6.2f us)\n", c_fft,    (double)c_fft    / 240.0);
 }
 
+
+/* Runs on the disposable QEMU flash only. */
+static bool check_reject_storage(void) {
+    const ewids_reject_info_t sample = {
+        .seen_flags = EWIDS_UNCLEAN_RSSI_JUMP | EWIDS_UNCLEAN_RISK_GATE,
+        .last_flags = EWIDS_UNCLEAN_RISK_GATE, .settled = 3U,
+        .clean = 12U, .bad = 4U, .target = 40U, .channel = 6U, .restored = 1U,
+    };
+    ewids_reject_info_t loaded = {0};
+    ewids_nvs_init();
+    ewids_dsp_init(&g_ctx);
+    g_ctx.calib_subtype_hist[0] = 42.0f;
+    if (!ewids_nvs_save_profile(&g_ctx) || !ewids_nvs_save_reject(&sample)) return false;
+    ewids_dsp_init(&g_ctx);
+    if (!ewids_nvs_load_profile(&g_ctx) || g_ctx.calib_subtype_hist[0] != 42.0f ||
+        !ewids_nvs_load_reject(&loaded) || memcmp(&loaded, &sample, sizeof(sample))) return false;
+    loaded.channel = 0U;
+    if (ewids_nvs_save_reject(&loaded) || !ewids_nvs_save_profile(&g_ctx) ||
+        !ewids_nvs_load_reject(&loaded) || memcmp(&loaded, &sample, sizeof(sample))) return false;
+    return ewids_nvs_erase_profile() && !ewids_nvs_load_reject(&loaded) && !ewids_nvs_load_profile(&g_ctx);
+}
+
 static bool check_calibration_profile(void) {
+    bool storage_ok = check_reject_storage();
+    printf("[EWIDS-REJECT-NVS] Save, reload, isolation and erase -> %s\n", storage_ok ? "PASS" : "FAIL");
+    if (!storage_ok) return false;
     static ewids_nvs_cal_blob_t profile;
     ewids_window_result_t res;
     ewids_dsp_init(&g_ctx);

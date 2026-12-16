@@ -76,13 +76,17 @@ static inline float clamp_f32(float v, float lo, float hi) {
     return v;
 }
 
-static uint8_t hash_mac_slot(const uint8_t* bytes, size_t len) {
+static uint32_t hash_bytes(const uint8_t* bytes, size_t len) {
     uint32_t h = 2166136261U;
     for (size_t i = 0; i < len; ++i) {
         h ^= bytes[i];
         h *= 16777619U;
     }
-    return (uint8_t)(h & (EWIDS_MAC_TABLE_SLOTS - 1U));
+    return h;
+}
+
+static uint8_t hash_mac_slot(const uint8_t* bytes, size_t len) {
+    return (uint8_t)(hash_bytes(bytes, len) & (EWIDS_MAC_TABLE_SLOTS - 1U));
 }
 
 static uint32_t crc32_compute(const void* data, size_t len) {
@@ -813,18 +817,31 @@ static ewids_bssid_entry_t* find_bssid_entry(ewids_dsp_ctx_t* ctx, const uint8_t
     return NULL;
 }
 
+static bool has_visible_ssid(const ewids_pkt_event_t* pkt) {
+    if (pkt->ssid_len > EWIDS_SSID_MAX_LEN) return false;
+    for (unsigned i = 0; i < pkt->ssid_len; ++i) {
+        if (pkt->ssid[i] != 0U) return true;
+    }
+    return false;
+}
+
+static void remember_ssid_fingerprint(ewids_bssid_entry_t* ap, const ewids_pkt_event_t* pkt) {
+    if (ap->ssid_length || !has_visible_ssid(pkt)) return;
+    ap->ssid_length = pkt->ssid_len;
+    ap->ssid_fingerprint = hash_bytes(pkt->ssid, pkt->ssid_len);
+}
+
 static const ewids_bssid_entry_t* find_trusted_ssid_peer(
-    const ewids_dsp_ctx_t* ctx,
-    uint8_t ssid_hash,
-    const uint8_t exclude_bssid[6]
+    const ewids_dsp_ctx_t* ctx, const ewids_pkt_event_t* pkt
 ) {
-    if (ssid_hash == 0U) return NULL;
+    if (!has_visible_ssid(pkt)) return NULL;
+    const uint32_t fingerprint = hash_bytes(pkt->ssid, pkt->ssid_len);
     for (uint32_t i = 0; i < EWIDS_BSSID_MAX; ++i) {
         const ewids_bssid_entry_t* ap = &ctx->bssid_table[i];
-        if (ap->active && ap->trusted && ap->ssid_hash == ssid_hash &&
-            memcmp(ap->bssid, exclude_bssid, 6U) != 0) {
-            return ap;
-        }
+        if (!ap->active || !ap->trusted || !memcmp(ap->bssid, pkt->bssid_mac, 6U)) continue;
+        /* A bitmap slot is only for feature counts. A legacy profile must
+         * observe its own AP again before claiming a matching network. */
+        if (ap->ssid_length == pkt->ssid_len && ap->ssid_fingerprint == fingerprint) return ap;
     }
     return NULL;
 }
@@ -925,6 +942,9 @@ void ewids_request_calibration(ewids_dsp_ctx_t* ctx, uint32_t target_windows) {
     ctx->cal_target_wins       = (target_windows >= 8U) ? target_windows : 24U;
     ctx->cal_clean_wins        = 0U;
     ctx->cal_contaminated_wins = 0U;
+    ctx->cal_reject_flags      = 0U;
+    ctx->cal_settle_wins       = 0U;
+    ctx->cal_shared_wins       = 0U;
     ctx->calibrated            = false;
     ctx->alarm_active          = false;
     ctx->has_prev_score        = false;
@@ -990,6 +1010,9 @@ bool ewids_import_nvs_blob(ewids_dsp_ctx_t* ctx, const ewids_nvs_cal_blob_t* in_
         !isfinite(in_blob->base_pmf_enabled) || in_blob->base_pmf_enabled < 0.0f ||
         in_blob->base_pmf_enabled > 1.0f || in_blob->ap_count > EWIDS_BSSID_MAX) {
         return false;
+    }
+    for (unsigned i = 0; i < EWIDS_BSSID_MAX; ++i) {
+        if (in_blob->aps[i].ssid_length > EWIDS_SSID_MAX_LEN) return false;
     }
     memcpy(ctx->feat_med,    in_blob->feat_med,   sizeof(ctx->feat_med));
     memcpy(ctx->feat_scale,  in_blob->feat_scale, sizeof(ctx->feat_scale));
@@ -1230,7 +1253,7 @@ void ewids_core1_process_window(
 
                 if (!ap) {
                     new_bssid_spawns++;
-                    const ewids_bssid_entry_t* peer = find_trusted_ssid_peer(ctx, p->ssid_hash, p->bssid_mac);
+                    const ewids_bssid_entry_t* peer = find_trusted_ssid_peer(ctx, p);
                     float ref_ie   = peer ? (float)peer->base_ie_len : ctx->base_ie_len;
                     float ref_mfpc = peer ? (float)peer->base_mfpc   : ctx->base_pmf_enabled;
 
@@ -1265,6 +1288,7 @@ void ewids_core1_process_window(
                         ap = alloc_bssid_entry(ctx, p->bssid_mac, p->timestamp_us);
                         if (ap) {
                             ap->ssid_hash     = p->ssid_hash;
+                            remember_ssid_fingerprint(ap, p);
                             ap->ds_channel    = p->ds_chan ? p->ds_chan : ctx->current_channel;
                             ap->base_tu       = p->beacon_interval_tu ? p->beacon_interval_tu : 100U;
                             ap->base_ie_len   = (p->fc_subtype == 8U) ? p->ie_total_len : 0U;
@@ -1280,7 +1304,12 @@ void ewids_core1_process_window(
                         }
                     }
                 } else {
-                    if (p->fc_subtype == 8U) ap->win_bcn_cnt++;
+                    if (p->fc_subtype == 8U) {
+                        ap->win_bcn_cnt++;
+                        if (tx_is_ap && !p->ie_truncated && ap->ssid_hash == p->ssid_hash) {
+                            remember_ssid_fingerprint(ap, p);
+                        }
+                    }
 
                     if (p->fc_subtype == 8U && ap->last_rx_us > 0ULL && p->tsf_us > 0ULL && ap->last_tsf > 0ULL) {
                         int64_t dt_tsf = (int64_t)p->tsf_us - (int64_t)ap->last_tsf;
@@ -1524,7 +1553,18 @@ void ewids_core1_process_window(
 
     /* Windows without usable frames increment neither calibration counter. */
     if (calibrating && valid_pkts > 0U) {
-        if (window_is_clean) {
+        /* A newly selected channel has no continuous signal history. Keep
+         * protocol evidence, but never learn from the transition window. */
+        const uint32_t transient = EWIDS_UNCLEAN_RSSI_JUMP | EWIDS_UNCLEAN_RISK_GATE;
+        const bool settling = out_res->in_hop_warmup && !(unclean_flags & ~transient);
+        /* Multiple BSSIDs can legitimately advertise the same SSID.
+         * Exclude (never learn from) a name-only match below the alert
+         * threshold. Bound deferrals, and always count corroborating evidence.
+         * Cold calibration has no prior reference and stays conservative. */
+        const bool shared_only = unclean_flags == EWIDS_UNCLEAN_SSID_CLONE &&
+                                 gate_ran && pre_cal_risk < FP32_TAU &&
+                                 ctx->cal_shared_wins < ctx->cal_target_wins;
+        if (!settling && window_is_clean) {
             for (uint32_t k = 0; k < EWIDS_SUBTYPE_BINS; ++k) ctx->calib_subtype_hist[k] += cur_hist48[k];
             ctx->cal_clean_wins++;
             for (int k = 0; k < EWIDS_DIM; ++k) {
@@ -1554,7 +1594,16 @@ void ewids_core1_process_window(
             ctx->bssid_count = window_bssid_count;
             ctx->base_ie_len = window_base_ie_len;
             ctx->base_pmf_enabled = window_base_pmf_enabled;
-            ctx->cal_contaminated_wins++;
+            /* The RF snapshot is restored for BOTH rejected and skipped
+             * observations, so neither can change the trusted AP table. */
+            if (settling) {
+                ctx->cal_settle_wins++;
+            } else if (shared_only) {
+                ctx->cal_shared_wins++;
+            } else {
+                ctx->cal_reject_flags |= unclean_flags;
+                ctx->cal_contaminated_wins++;
+            }
             uint32_t max_contam = (ctx->cal_target_wins / 10U >= 3U) ? (ctx->cal_target_wins / 10U) : 3U;
             if (ctx->cal_contaminated_wins >= max_contam) {
                 normalization_changed = true;

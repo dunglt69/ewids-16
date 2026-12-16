@@ -710,7 +710,7 @@ def fig05_calibration_resilience(res_dir: Path, out_dir: Path, vinfo: dict[str, 
 
 
 def fig06_esp32s3_cycles_simd_and_memory(res_dir: Path, out_dir: Path, vinfo: dict[str, object]) -> None:
-    """Real ESP32-S3 hardware kernel latency (left) and v1.0.0 memory headroom (right)."""
+    """Real ESP32-S3 hardware kernel latency (left) and current build memory headroom (right)."""
     tiles = pd.read_csv(res_dir / "robustness" / "dev_only" / "tiles.csv").set_index("kernel")
     board = pd.read_csv(res_dir / "device" / "board-scores105.csv").set_index("model")
     qdf = pd.read_csv(res_dir / "ewids_quantization_study.csv").set_index("variant")

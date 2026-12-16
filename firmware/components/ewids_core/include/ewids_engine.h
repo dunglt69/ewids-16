@@ -146,7 +146,11 @@ typedef struct {
     uint8_t  trusted;
     uint8_t  active;
     uint8_t  rssi_drift_streak; /* Clean unimodal streak enabling mobility-safe Huber re-lock */
-    uint8_t  reserved[6];
+    /* Previously zeroed padding in stored profiles. A zero length means
+     * the full fingerprint is not available yet (legacy or hidden SSID). */
+    uint8_t  ssid_length;
+    uint8_t  reserved;
+    uint32_t ssid_fingerprint;
 } ewids_bssid_entry_t;
 
 /* Persistent, versioned calibration profile with a CRC-32 trailer. */
@@ -218,6 +222,9 @@ typedef struct {
     uint32_t          cal_target_wins;
     uint32_t          cal_clean_wins;
     uint32_t          cal_contaminated_wins;
+    uint32_t          cal_reject_flags;   /* union over counted contaminated windows */
+    uint32_t          cal_shared_wins;    /* excluded low-score, same-name windows */
+    uint32_t          cal_settle_wins;    /* usable but excluded during transitions */
     bool              calibrated;
     bool              backup_valid;
     bool              benchmark_all_backends; /* host/QEMU reference measurements only */

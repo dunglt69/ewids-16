@@ -89,6 +89,10 @@ static uint8_t          g_hop_dwell_target      = EWIDS_CFG_HOP_DWELL_WINS;
 static uint8_t          g_current_channel       = EWIDS_CFG_INIT_CHANNEL;
 static bool             g_hop_enabled           = true;
 static uint8_t          g_dwell_lock_wins       = 0U;
+/* Core 1 owns the record. The display takes a copy under g_ui_mux. */
+static ewids_reject_info_t g_last_reject;
+static bool g_reject_saved;
+
 static bool             g_nvs_save_pending      = false;
 static bool             g_cal_request_pending   = false;
 static uint32_t         g_cal_request_wins      = 40U;
@@ -187,6 +191,33 @@ static void sample_core_cpu_pct(float* out_cpu0_pct, float* out_cpu1_pct) {
 static bool g_wake_requested;
 static uint32_t g_boot_presses;
 
+static const char* rejection_label(uint32_t flags) {
+    if (flags & EWIDS_UNCLEAN_DEAUTH_DISAS)  return "DEAUTH / DISASSOC";
+    if (flags & EWIDS_UNCLEAN_SSID_CLONE)    return "SHARED SSID";
+    if (flags & EWIDS_UNCLEAN_TSF_REWIND)    return "TSF REWIND";
+    if (flags & EWIDS_UNCLEAN_IE_LENGTH)     return "IE LENGTH CHANGE";
+    if (flags & EWIDS_UNCLEAN_PMF_DOWNGRADE) return "PMF CHANGE";
+    if (flags & EWIDS_UNCLEAN_RSSI_JUMP)     return "RSSI CHANGE";
+    if (flags & EWIDS_UNCLEAN_RSN_MISMATCH)  return "RSN MISMATCH";
+    if (flags & EWIDS_UNCLEAN_EAPOL_ASYM)    return "EAPOL IMBALANCE";
+    if (flags & EWIDS_UNCLEAN_RISK_GATE)     return "HIGH SCORE";
+    return "CHECK CHANNEL";
+}
+
+static void render_rejection(const ewids_reject_info_t* info, bool saved) {
+    char counts[24], detail[24], flags[24];
+    snprintf(counts, sizeof(counts), "CLEAN %u/%u", (unsigned)info->clean, (unsigned)info->target);
+    snprintf(detail, sizeof(detail), "BAD %u   LAST CH %u", (unsigned)info->bad, (unsigned)info->channel);
+    snprintf(flags, sizeof(flags), "ALL FLAGS 0x%03X", (unsigned)info->seen_flags);
+    const char* rows[8] = {
+        "CALIBRATION REJECTED", counts, detail, "LAST WINDOW:",
+        rejection_label(info->last_flags), flags,
+        info->restored ? "PREVIOUS PROFILE" : "TRAINING DEFAULTS",
+        saved ? "DIAGNOSTIC SAVED" : "DIAGNOSTIC RAM ONLY"
+    };
+    ewids_oled_render_rows(rows);
+}
+
 static void cli_wake(void) {
     taskENTER_CRITICAL(&g_ui_mux);
     g_wake_requested = true;
@@ -254,6 +285,8 @@ static void ux_peripherals_task(void* arg) {
         bool wake = g_wake_requested;
         g_wake_requested = false;
         snap          = g_ui_snap;
+        const ewids_reject_info_t rejected = g_last_reject;
+        const bool reject_saved = g_reject_saved;
         new_cue       = g_pending_cue;
         g_pending_cue = EWIDS_CUE_NONE;
         replay_cal    = g_replay_cal_active;
@@ -415,8 +448,12 @@ static void ux_peripherals_task(void* arg) {
             snprintf(line_detail, sizeof(line_detail), "%u APS PROFILED", (unsigned)snap.active_aps);
             ewids_oled_render_splash("EWIDS-16", "SETUP COMPLETE", 100, line_detail, "MONITORING STARTED");
         } else if (screen == SCREEN_CAL_REJECTED) {
-            ewids_oled_render_splash("EWIDS-16", "CALIBRATION REJECTED", -1, "CHANNEL NOT CLEAN",
-                                     "FALLBACK PROFILE");
+            if (snap.run_mode == EWIDS_MODE_LIVE_RF && rejected.bad) {
+                render_rejection(&rejected, reject_saved);
+            } else {
+                ewids_oled_render_splash("EWIDS-16", "CALIBRATION REJECTED", -1, "CHANNEL NOT CLEAN",
+                                        "FALLBACK PROFILE");
+            }
         } else {
             const char* const rows[8] = {
                 row_source, row_status, row_bssid_label, row_bssid, row_ssid, row_ssid_cont, row_load, row_temp
@@ -609,6 +646,13 @@ static void cli_cal_request(uint32_t target_wins) {
 
 static void cli_nvs_erase(void) {
     bool ok = ewids_nvs_erase_profile();
+    if (ok) {
+        taskENTER_CRITICAL(&g_ui_mux);
+        g_last_reject = (ewids_reject_info_t){0};
+        g_reject_saved = false;
+        g_led_reject_hold_ticks = 0U;
+        taskEXIT_CRITICAL(&g_ui_mux);
+    }
     printf("@EWIDS_EVT:{\"evt\":\"NVS_ERASED\",\"ok\":%d}\n", ok ? 1 : 0);
     fflush(stdout);
 }
@@ -695,6 +739,18 @@ static void cli_buzz_test(void) {
     fflush(stdout);
 }
 
+/* Called only from the monitor task, outside the UI critical section. */
+static void report_last_rejection(void) {
+    const ewids_reject_info_t* r = &g_last_reject;
+    if (!r->bad) return;
+    printf("@EWIDS_EVT:{\"evt\":\"LAST_CAL_REJECT\",\"clean\":%u,\"target\":%u,\"bad\":%u,"
+           "\"settled\":%" PRIu32 ",\"last_ch\":%u,\"last_flags\":%" PRIu32 ",\"seen_flags\":%" PRIu32 ","
+           "\"reason\":\"%s\",\"restored\":%u,\"saved\":%d}\n",
+           (unsigned)r->clean, (unsigned)r->target, (unsigned)r->bad, r->settled,
+           (unsigned)r->channel, r->last_flags, r->seen_flags, rejection_label(r->last_flags),
+           (unsigned)r->restored, g_reject_saved ? 1 : 0);
+}
+
 static void cli_status(void) {
     taskENTER_CRITICAL(&g_ui_mux);
     uint32_t presses = g_boot_presses;
@@ -706,13 +762,16 @@ static void cli_status(void) {
     format_json_float(g_die_temp_c, temp_json);
     printf("@EWIDS_EVT:{\"evt\":\"STATUS\",\"model\":\"EWIDS-16 FP32\",\"awake\":%d,\"always\":%d,\"presses\":%u,\"fw\":\"%s\",\"mode\":%d,\"oled\":%d,\"buzzer\":%d,"
            "\"ch\":%u,\"hop\":%d,\"dwell_wins\":%u,\"dwell_lock\":%u,"
-           "\"cal\":\"%s\",\"aps\":%u,\"temp_c\":%s,\"sram_kb\":%.1f,\"sram_min_kb\":%.1f}\n",
+           "\"cal\":\"%s\",\"aps\":%u,\"cal_clean\":%u,\"cal_bad\":%u,\"cal_shared\":%u,\"cal_settled\":%u,\"temp_c\":%s,\"sram_kb\":%.1f,\"sram_min_kb\":%.1f}\n",
            (int)ewids_oled_is_awake(), (int)always, (unsigned)presses,
            EWIDS_FW_VERSION, (int)g_run_mode, ewids_oled_is_ready() ? 1 : 0, ewids_io_buzzer_ready() ? 1 : 0,
            (unsigned)g_current_channel, g_hop_enabled ? 1 : 0, (unsigned)g_hop_dwell_target,
            (unsigned)g_dwell_lock_wins,
            ewids_cal_state_name(g_dsp_ctx.cal_state), (unsigned)g_dsp_ctx.bssid_count,
+           (unsigned)g_dsp_ctx.cal_clean_wins, (unsigned)g_dsp_ctx.cal_contaminated_wins,
+           (unsigned)g_dsp_ctx.cal_shared_wins, (unsigned)g_dsp_ctx.cal_settle_wins,
            temp_json, (double)free_sram / 1024.0, (double)min_sram / 1024.0);
+    report_last_rejection();
     fflush(stdout);
 }
 
@@ -778,12 +837,18 @@ static void core1_monitor_task(void* arg) {
             cal_req               = true;
             cal_wins              = g_cal_request_wins;
             g_cal_request_pending = false;
+            g_led_reject_hold_ticks = 0U;
+            g_led_fitok_hold_ticks = 0U;
         }
         taskEXIT_CRITICAL(&g_ui_mux);
         if (cal_req) {
             g_live_consec_alerts = 0U;
             g_nvs_save_pending = true;
+            /* Discard any partial window that predates the request. */
+            g_live_epoch_us = (uint64_t)esp_timer_get_time();
+            g_hop_dwell_counter = 0U;
             ewids_request_calibration(&g_dsp_ctx, cal_wins);
+            ewids_reset_rx_history(&g_dsp_ctx);
         }
 
         if (window_epoch != g_live_epoch_us) {
@@ -821,12 +886,26 @@ static void core1_monitor_task(void* arg) {
             bool confirmed_alert  = ewids_debounce_step(raw_for_debounce, &g_live_consec_alerts, EWIDS_CFG_DEBOUNCE_WINS);
 
             if (prev_cal_state == EWIDS_CAL_RUNNING && g_dsp_ctx.cal_state == EWIDS_CAL_REJECTED_CONTAMINATED) {
+                const ewids_reject_info_t rejected = {
+                    .seen_flags = g_dsp_ctx.cal_reject_flags,
+                    .last_flags = res.unclean_flags,
+                    .settled = g_dsp_ctx.cal_settle_wins,
+                    .clean = (uint16_t)g_dsp_ctx.cal_clean_wins,
+                    .bad = (uint16_t)g_dsp_ctx.cal_contaminated_wins,
+                    .target = (uint16_t)g_dsp_ctx.cal_target_wins,
+                    .channel = g_current_channel,
+                    .restored = g_dsp_ctx.backup_valid ? 1U : 0U
+                };
+                const bool saved = ewids_nvs_save_reject(&rejected);
                 taskENTER_CRITICAL(&g_ui_mux);
+                g_last_reject = rejected;
+                g_reject_saved = saved;
                 g_led_reject_hold_ticks = 150U;
                 g_nvs_save_pending      = false;
                 taskEXIT_CRITICAL(&g_ui_mux);
                 post_cue(EWIDS_CUE_CAL_REJECT);
                 printf("@EWIDS_EVT:{\"evt\":\"CAL_REJECTED_CONTAMINATED\"}\n");
+                report_last_rejection();
             } else if (g_nvs_save_pending && g_dsp_ctx.cal_state == EWIDS_CAL_LOCKED_CLEAN) {
                 g_nvs_save_pending = false;
                 bool saved = ewids_nvs_save_profile(&g_dsp_ctx);
@@ -836,8 +915,10 @@ static void core1_monitor_task(void* arg) {
                     taskEXIT_CRITICAL(&g_ui_mux);
                     post_cue(EWIDS_CUE_CAL_OK);
                 }
-                printf("@EWIDS_EVT:{\"evt\":\"CAL_SAVED_NVS\",\"ok\":%d,\"aps\":%u}\n",
-                       saved ? 1 : 0, (unsigned)g_dsp_ctx.bssid_count);
+                printf("@EWIDS_EVT:{\"evt\":\"CAL_SAVED_NVS\",\"ok\":%d,\"aps\":%u,\"clean\":%u,\"bad\":%u,\"shared\":%u,\"settled\":%u}\n",
+                       saved ? 1 : 0, (unsigned)g_dsp_ctx.bssid_count,
+                       (unsigned)g_dsp_ctx.cal_clean_wins, (unsigned)g_dsp_ctx.cal_contaminated_wins,
+                       (unsigned)g_dsp_ctx.cal_shared_wins, (unsigned)g_dsp_ctx.cal_settle_wins);
             }
 
             char ui_mac[18] = "", ui_ssid[EWIDS_SSID_MAX_LEN + 1U] = "";
@@ -961,7 +1042,9 @@ static void core1_monitor_task(void* arg) {
                 g_dwell_lock_wins--;
             } else if (g_hop_enabled) {
                 g_hop_dwell_counter++;
-                if (g_hop_dwell_counter >= g_hop_dwell_target) {
+                /* Even DWELL:1 must leave a full window after settling. */
+                const bool need_sample = g_dsp_ctx.cal_state == EWIDS_CAL_RUNNING && res.in_hop_warmup;
+                if (!need_sample && g_hop_dwell_counter >= g_hop_dwell_target) {
                     g_hop_dwell_counter = 0U;
                     uint8_t next_ch = ewids_sniffer_next_hop_channel(&g_hop_slot_idx);
                     switch_channel(next_ch);
@@ -987,6 +1070,7 @@ void app_main(void) {
     ewids_oled_render_splash("EWIDS-16", "PASSIVE WI-FI IDS", 10, "SETTING UP...", "FW " EWIDS_FW_VERSION);
 
     ewids_nvs_init();
+    g_reject_saved = ewids_nvs_load_reject(&g_last_reject);
     bool profile_loaded = ewids_nvs_load_profile(&g_dsp_ctx);
     if (profile_loaded) {
         printf("[NVS] Loaded CRC-32 verified profile (%u known APs)\n", (unsigned)g_dsp_ctx.bssid_count);

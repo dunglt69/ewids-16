@@ -21,7 +21,9 @@ def verify(folder, logs, port):
         "vault": "awid3_quarantined_vault_UNTOUCHED.parquet",
     }
     baseline = pd.read_csv(OUT.parent / "robustness/normal_only/summary.csv")
-    baseline = baseline[(baseline.protocol=="seed42") & (baseline.model=="EWIDS-16 original rule")].set_index("split")
+    baseline = baseline[
+        (baseline.protocol == "seed42") & (baseline.model == "EWIDS-16 original rule")
+    ].set_index("split")
     result = {}
     for split in ["calibration", "dev", "vault"]:
         if (
@@ -51,7 +53,11 @@ def verify(folder, logs, port):
             or not data.tau.astype("float32").eq(record["tau_fp32"]).all()
         ):
             raise ValueError("Unexpected model or threshold")
-        if not data.alert.isin([0, 1]).all() or not data.c_fp32.gt(0).all():
+        if (
+            not data.alert.isin([0, 1]).all()
+            or not data.c_fp32.gt(0).all()
+            or not np.isfinite(data[["s_fp32", "smooth", "c_fp32"]].to_numpy()).all()
+        ):
             raise ValueError("Invalid telemetry")
         pred = data.alert.to_numpy() == 1
         truth = frame.is_attack.to_numpy(dtype=bool)
@@ -87,11 +93,12 @@ def verify(folder, logs, port):
             "p95_infer_us": float(data.c_fp32.quantile(0.95) / 240),
         }
         if split != "calibration":
-            old = baseline.loc["Dev" if split=="dev" else "Test"]
+            old = baseline.loc["Dev" if split == "dev" else "Test"]
             if fp > old.fp or result[split]["f1"] + 1e-12 < old.f1:
                 raise ValueError(f"{split}: regression versus original INT16")
         print(result[split], flush=True)
-    (OUT / "parity.json").write_text(json.dumps(result, indent=2) + "\n")
+    # A new replay must not overwrite the published hardware measurements.
+    (logs / "parity.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,12 @@
 # EWIDS-16 Evaluation and Benchmarks
 
-This document collects hardware verification results for **EWIDS-16 v1.0.0** (`16-16-8-16-16` two-row FP32 detector, seed 42, `tau = 9.604947`) alongside multi-seed baseline comparisons, zero-day transfer checks, component and DSP ablations, and cross-platform inference measurements. Every value traces directly to files under [results/](../results/).
+The current FP32 build uses the 16–16–8–16–16 detector, seed 42 and threshold 9.604947. The application build, C tests, QEMU, UART feature replay and calibration checks below were repeated for v1.0.1. The model comparisons, isolated kernel timings and synthetic workload matrix retain their original measurement conditions.
 
 ## 1. ESP32-S3 hardware verification
 
 ### Deterministic UART feature parity
 
-Production firmware `v1.0.0` was flashed onto an ESP32-S3-DevKitC-1U and exercised across all 3,720 AWID3 feature vectors (698 Train Normal calibration windows, 1,544 Dev windows, and 1,478 Test windows) without sending labels over UART. Every window decision matched the Python FP32 reference (`0` mismatches; max absolute score deviation `3.76e-6`). Sources: [results/fp32/parity.json](../results/fp32/parity.json) and [results/fp32/calibration.json](../results/fp32/calibration.json).
+Production firmware `v1.0.1` was flashed onto an ESP32-S3-DevKitC-1U and exercised across all 3,720 AWID3 feature vectors (698 Train Normal calibration windows, 1,544 Dev windows, and 1,478 Test windows) without sending labels over UART. Every window decision matched the Python FP32 reference (`0` mismatches; max absolute score deviation `3.76e-6`). Sources: [results/fp32/parity.json](../results/fp32/parity.json) and [results/fp32/calibration.json](../results/fp32/calibration.json).
 
 | Split | Windows | TP | TN | FP | FN | F1 | Max abs score err | Mismatches |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -16,9 +16,15 @@ Production firmware `v1.0.0` was flashed onto an ESP32-S3-DevKitC-1U and exercis
 
 On Test, recall is 99.51% (614/617), precision is 95.64% (614/642), specificity is 96.75% (833/861, FPR 3.25%), Python average precision (AP) is 0.9884 (`0.988374`), and ROC-AUC is 0.9931 (`0.993073`). These counts measure single-window decisions on previously studied AWID3 recordings; live operation adds two-window consecutive debounce and frame-validity gates, and feature replay does not test RF capture.
 
-### Pre-warmed 3 x 5 min synthetic receive-path load matrix
+### Site calibration and rollback
 
-To measure the full Core 0 parser, SPSC ring buffer, 250 ms window collector, DSP front end, two-row FP32 scorer, OLED task, and UART output at thermal equilibrium without radio variance, the board ran a 12-minute continuous pre-warm (`2,880` normal windows, `42.1 -> 47.1 °C`, radio off) followed immediately by three matched 5-minute profiles (`1,200` measured windows after 40 warm-up windows each, `0.25 s` reset pulse between cases). Sources: [results/fp32/raw_matrix.csv](../results/fp32/raw_matrix.csv) and [results/fp32/verification.json](../results/fp32/verification.json).
+The ESP32-S3 initially rejected three requests with four shared-SSID flags each on channel 6. With bounded deferral enabled, three consecutive `CAL:40` requests each accepted 40 windows and counted zero contaminated windows. They excluded 20 / 20 / 12 shared-SSID windows and 16 / 11 / 11 settling windows. A reboot restored 12 AP references and the last rejection diagnostic. These are sequential observations at one site with varying radio traffic. They do not identify the cause of any earlier unlogged event. The UART test does not exercise the physical button.
+
+A separate `RCAL:24` Dev replay sent 16 normal windows followed by 36 abnormal windows. Calibration stopped on the third contaminated window. Alert counts were TP 34, TN 16, FP 0, FN 2. That rejection limit differs from the four used by a manual 40-window request. [Sanitized run records](../results/fp32/site_calibration.json)
+
+### Earlier lab run with three five-minute synthetic workloads
+
+To measure the full Core 0 parser, SPSC ring buffer, 250 ms window collector, DSP front end, two-row FP32 scorer, OLED task, and UART output at thermal equilibrium without radio variance, the board ran a 12-minute continuous pre-warm (`2,880` normal windows, `42.1 -> 47.1 °C`, radio off) followed immediately by three matched 5-minute profiles (`1,200` measured windows after 40 warm-up windows each, `0.25 s` reset pulse between cases). Source: [results/fp32/raw_matrix.csv](../results/fp32/raw_matrix.csv).
 
 | Profile | Windows | Valid frames | CPU0 med | CPU1 med | Die temp med (range) | Min free heap | `win_us` p95 | `win_us` max | `infer_us` med | RX discards |
 | :--- | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |
@@ -34,13 +40,13 @@ Across all 3,600 measured windows (`15 min`), firmware stayed `LOCKED_CLEAN` wit
 
 ### Timing regimes and binary footprint
 
-Inference latency on ESP32-S3 depends on instruction-cache state and should be compared only inside the same measurement regime:
+Compare measurements within each regime. The per-vector UART test includes different work between calls than the synthetic pipeline. Cache misses were not measured.
 
 - **Isolated kernel loop (UART silent, 1,544 Dev vectors, 240 MHz):** **29.81 µs/window** (`tiles.csv`).
-- **Live/lab 250 ms receive pipeline (`logf` warm in Flash I-cache after DSP):** **30.09 µs** (idle) and **30.02 µs** (mixed), with gate pass **29.49 µs** (`raw_matrix.csv`).
-- **Per-row UART feature replay (`printf`/`strtof` between rows evicts `logf` from I-cache):** **67.83 µs** median / **67.89 µs** p95 (`parity.json`).
+- **Earlier 250 ms synthetic receive pipeline** — 30.09 µs (idle), 30.02 µs (mixed), 29.49 µs for the gate pass (`raw_matrix.csv`).
+- **Per-vector UART replay** — 70.43 µs median and 70.50 µs p95 on all three splits, measured around the on-board scoring routine. The previous median was 67.83 µs (+3.84% in this run). No decision changed.
 
-The production `v1.0.0` ELF occupies **806,160 bytes** (`787.27 KiB`, 41.0% of the 1,920 KiB factory slot, leaving `1,132.7 KiB` free), **575,284 B** `.text`, **112,688 B** `.rodata`, and **243,335 / 341,760 B** (71.2%) static DIRAM. Strict C17 host tests pass all parity checks (max FP32 error `1.907e-6`) and `20/20` edge-case tests; ESP32-S3 QEMU checks confirm bit-exact INT16/INT8 reference parity, test-vector parity, NVS calibration, and window/SSID tracking. Emulator cycle counts are excluded from hardware latency comparisons.
+The application binary occupies 809,056 B (790.09 KiB, 41.15% of the factory slot). The build reports 577,616 B Flash code, 113,264 B Flash read-only data and 243,383 / 341,760 B (71.21%) static DIRAM. Strict C17 tests passed all 9 arithmetic checks (max FP32 error 1.907e-6) and 23 edge cases. QEMU verified INT16/INT8 parity, test vectors, SSID tracking and NVS profile and rejection-record isolation. Only board timings are used above. [Verification](../results/fp32/verification.json)
 
 ![ESP32-S3 measured kernel latency and memory headroom](../figures/fig06_esp32s3_cycles_simd_and_memory.png)
 

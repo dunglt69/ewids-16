@@ -1,6 +1,6 @@
 # Model Compression, Quantization, and Format
 
-EWIDS-16 v1.0.0 deploys a **two-row tiled IEEE-754 FP32** inference kernel (`4,548 B` of parameters) instead of QAT INT16 or INT8. This document gives the empirical proof on ESP32-S3 hardware: integer quantization reduces model weight bytes by 45% to 64%, but runs **48% to 62% slower** than two-row FP32 on the Xtensa LX7 while saving only 2,048 to 2,924 bytes on a chip with over 1.1 MiB of free app Flash and 130.4 KiB of free internal heap.
+EWIDS-16 uses a two-row IEEE-754 FP32 kernel with 4,548 B of parameters. In the original isolated ESP32-S3 comparison, integer weights reduced parameter storage by 45% to 64% and increased latency by 48% to 62%. The comparison applies to these implementations and clock settings.
 
 ## 1. Weight savings versus measured ESP32-S3 latency
 
@@ -25,8 +25,8 @@ In the separate nine-kernel sweep ([board-scores105.csv](../results/device/board
 
 Memory headroom confirms that compressing 4,548 bytes of read-only weights brings no system benefit on ESP32-S3-DevKitC-1U (N16R8):
 
-- The compiled `v1.0.0` application binary is **806,160 B** (`787.27 KiB`), using 41.0% of the `1,920 KiB` (`0x1E0000`) factory partition and leaving **1,132.7 KiB** free in that slot alone (on a 16 MB Flash module).
-- Static DIRAM usage is **243,335 / 341,760 B** (71.2%, leaving `98,425 B` before dynamic allocation), and runtime internal heap stays flat at **130.4 KiB minimum free** (39.6% RAM utilization) across idle, mixed, and stress replays ([verification.json](../results/fp32/verification.json), [raw_matrix.csv](../results/fp32/raw_matrix.csv)).
+- The current application binary occupies **809,056 B** (790.09 KiB). It uses 41.15% of the 1,920 KiB factory partition and leaves 1,129.9 KiB free.
+- Static DIRAM is **243,383 / 341,760 B** (71.21%, leaving 98,377 B before dynamic allocation). The earlier synthetic workload run recorded a minimum free internal heap of 130.4 KiB. [Build](../results/fp32/verification.json) and [workload](../results/fp32/raw_matrix.csv).
 - All 4,548 bytes of FP32 parameters occupy **0.23%** of the app partition. Switching to QAT INT16 saves 2,048 bytes (**0.10%** of the app slot), and INT8 saves 2,924 bytes (**0.15%**), at a latency penalty of +48% to +62%.
 
 ## 2. Empirical quantization fidelity and detection accuracy

@@ -36,3 +36,7 @@ All external modules share the onboard `+3.3 V` LDO rail of the ESP32-S3-DevKitC
 | `MOD3` | 3-Pin Passive Buzzer Module (PNP) | 1 | Active-low onboard transistor driver |
 | `C1`, `C2` | `100 nF` Ceramic Capacitor (`104`) | 2 | Power-rail decoupling |
 | `J1` | 2-Pin Header + Shunt Jumper | 1 | Optional series DMM measurement point for the external 3.3 V branch |
+
+## Checking a rejected site calibration
+
+After startup, hold BOOT for 2.5 s or longer. A 40-window fit requires at least 10 seconds of usable traffic. During a rejection, note the OLED reason, channel and fallback. After reconnecting, send `STATUS` at 115200 baud. Read the first row for the current calibration state. A separate `LAST_CAL_REJECT` row describes the most recent rejection and can predate a later successful fit. `SHARED SSID` alone does not establish impersonation. Repeated names can occur on multi-AP networks. See [calibration](ARCHITECTURE.md) for limits.
