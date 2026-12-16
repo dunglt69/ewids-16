@@ -46,10 +46,12 @@ class Fp32ReleaseTests(unittest.TestCase):
         import ewids
 
         cmake = (ROOT / "firmware/CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn('set(PROJECT_VER "1.0.1")', cmake)
+        self.assertIn('set(PROJECT_VER "1.0.2")', cmake)
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "1.0.1"', pyproject)
-        self.assertEqual(ewids.__version__, "1.0.1")
+        self.assertIn('version = "1.0.2"', pyproject)
+        self.assertEqual(ewids.__version__, "1.0.2")
+        citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+        self.assertIn(f'version: "{ewids.__version__}"', citation.splitlines())
         self.assertFalse((ROOT / "results/h32").exists())
 
     def test_verification(self):
@@ -66,6 +68,7 @@ class Fp32ReleaseTests(unittest.TestCase):
             "s8_pie_bitexact",
             "tv_parity_pass",
             "calibration_profile_pass",
+            "rejection_storage_pass",
             "window_ssid_pass",
         ):
             self.assertTrue(ver["qemu"][key], msg=key)
@@ -80,10 +83,8 @@ class Fp32ReleaseTests(unittest.TestCase):
             self.assertTrue(0 < row.win_us_p95 <= row.win_us_max < 250000)
 
     def test_site_calibration_evidence(self):
-        import ewids
-
         evidence = json.loads((OUT / "site_calibration.json").read_text())
-        self.assertEqual(evidence["firmware"], ewids.__version__)
+        self.assertEqual(evidence["firmware"], "1.0.1")  # Version used for the archived UART run.
         self.assertRegex(evidence["app_sha256"], r"^[0-9a-f]{64}$")
         history = evidence["intermediate_shared_ssid_diagnostics"]
         attempts = evidence["live_recalibration"]

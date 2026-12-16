@@ -30,6 +30,7 @@
     "s8_pie_bitexact": true,
     "tv_parity_pass": true,
     "calibration_profile_pass": true,
+    "rejection_storage_pass": true,
     "window_ssid_pass": true
   }
 }

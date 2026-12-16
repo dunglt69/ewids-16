@@ -33,20 +33,20 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 ## 2. Firmware installation on ESP32-S3
 
-Download the matching image and `SHA256SUMS` from [v1.0.1](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.1). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
+Download the matching image and `SHA256SUMS` from [v1.0.2](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.2). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
 
 | Installation | Image | Offset | Effect on calibration |
 | --- | --- | --- | --- |
-| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.1-app.bin` | `0x10000` | Preserves NVS |
-| Fresh installation | `ewids16-esp32s3-v1.0.1-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
+| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.2-app.bin` | `0x10000` | Preserves NVS |
+| Fresh installation | `ewids16-esp32s3-v1.0.2-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
 
 For example, update only the application on a compatible board using ESP-IDF 5.4 and replace PORT with your serial port.
 
 ```sh
-esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.1-app.bin
+esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.2-app.bin
 ```
 
-See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.1/FLASHING.md) for fresh installation and verification instructions.
+See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.2/FLASHING.md) for fresh installation and verification instructions.
 
 ### Build and flash from source
 
@@ -59,7 +59,7 @@ idf.py build
 idf.py -p "$PORT" flash monitor
 ```
 
-After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.1"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
+After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.2"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
 
 ## 3. Offline verification (no dataset or board required)
 
@@ -160,7 +160,7 @@ python tools/summarize_lab.py "$OUT/raw" "$OUT/load" --windows 1200
 
 ### 6.2 Production UART feature replay
 
-Restore the application built from `firmware/` and check `STATUS` for `fw="1.0.1"`, `model="EWIDS-16 FP32"` and `mode=0` before and after replay. Keep the isolated lab image separate.
+Restore the application built from `firmware/` and check `STATUS` for `fw="1.0.2"`, `model="EWIDS-16 FP32"` and `mode=0` before and after replay. Keep the isolated lab image separate.
 
 ```sh
 python tools/verify_fp32.py "$DATA" "$OUT/replay" --port "$PORT"

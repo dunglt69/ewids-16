@@ -243,8 +243,9 @@ def run_qemu_benchmark(
     s8_ok = bool(re.search(r"\[EWIDS-SIMD-CHECK\]\s+S8-16\s*:.*?BitExact=PASS", q_out))
     tv_ok = bool(re.search(r"\[EWIDS-TV-PARITY\].*?->\s*PASS", q_out))
     cal_ok = bool(re.search(r"\[EWIDS-CAL-PROFILE\].*?->\s*PASS", q_out))
+    reject_ok = bool(re.search(r"\[EWIDS-REJECT-NVS\].*?->\s*PASS", q_out))
     window_ssid_ok = bool(re.search(r"\[EWIDS-WINDOW-SSID\].*?->\s*PASS", q_out))
-    if not (s16_ok and s8_ok and tv_ok and cal_ok and window_ssid_ok):
+    if not (s16_ok and s8_ok and tv_ok and cal_ok and reject_ok and window_ssid_ok):
         raise RuntimeError(f"QEMU verification check failed! Inspect {logs_dir / 'qemu_esp32s3_verify.log'}")
 
     return {
@@ -253,6 +254,7 @@ def run_qemu_benchmark(
         "s8_pie_bitexact": s8_ok,
         "tv_parity_pass": tv_ok,
         "calibration_profile_pass": cal_ok,
+        "rejection_storage_pass": reject_ok,
         "window_ssid_pass": window_ssid_ok,
         "microkernel_cycles": {
             "scale16": gi(r"1\.\s+Sym-log1p \+ Scale \(16-dim\)\s*:\s*(\d+)\s+cycles"),
@@ -466,6 +468,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         "s8_pie_bitexact",
                         "tv_parity_pass",
                         "calibration_profile_pass",
+                        "rejection_storage_pass",
                         "window_ssid_pass",
                     )
                 }

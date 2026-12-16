@@ -571,7 +571,7 @@ static EWIDS_HOT_FN float ewids_infer_s16_impl(const float z[EWIDS_DIM], int use
 
     const float inv_q20 = 1.0f / (512.0f * 2048.0f);
     const float inv_nu  = 1.0f / EWIDS_NU_F;
-    float branch_buf[EWIDS_DIM];
+    float branch_buf[EWIDS_DIM] = {0};
 
     ewids_matvec_s16_w16(zc_q9, EWIDS_P_S16, EWIDS_DIM, row_acc, use_simd);
     for (int j = 0; j < EWIDS_DIM; ++j) {
@@ -628,7 +628,7 @@ static float ewids_infer_s8_impl(const float z[EWIDS_DIM], int use_simd) {
     }
 
     const float inv_p = 1.0f / (in_sc * EWIDS_P_S8_SCALE_F);
-    float branch_buf[EWIDS_DIM];
+    float branch_buf[EWIDS_DIM] = {0};
     ewids_matvec_s8_w16(zc_q, EWIDS_P_S8, EWIDS_DIM, row_acc, use_simd);
     for (int j = 0; j < EWIDS_DIM; ++j) {
         branch_buf[j] = (float)row_acc[j] * inv_p;

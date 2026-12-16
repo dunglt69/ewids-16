@@ -71,6 +71,8 @@ Complete 22-model tables, per-attack recall, DSP/component ablations, and CPU/GP
 
 ### Deterministic UART feature parity
 
+The v1.0.1 hardware run remains the source for the UART and site calibration results below. The v1.0.2 build adds separate QEMU verification for rejection storage and tightens the reference kernels and replay checks. The production model, thresholds and profile format are unchanged.
+
 Replaying all 3,720 AWID3 calibration, Dev, and Test feature vectors over UART to an ESP32-S3-DevKitC-1U (no labels sent to the MCU) matched Python on **every decision** (`0` mismatches, max score difference `3.76e-6`; [results/fp32/parity.json](results/fp32/parity.json)):
 
 | Split | Windows | TP | TN | FP | FN | F1 | Recall | Python mismatches |
@@ -129,20 +131,20 @@ Full KiCad schematic, BOM, pinout, and 0-error ERC report are in [docs/HARDWARE.
 
 ### 1. Install firmware
 
-Download the matching image and `SHA256SUMS` from [v1.0.1](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.1). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
+Download the matching image and `SHA256SUMS` from [v1.0.2](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.2). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
 
 | Installation | Image | Offset | Effect on calibration |
 | --- | --- | --- | --- |
-| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.1-app.bin` | `0x10000` | Preserves NVS |
-| Fresh installation | `ewids16-esp32s3-v1.0.1-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
+| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.2-app.bin` | `0x10000` | Preserves NVS |
+| Fresh installation | `ewids16-esp32s3-v1.0.2-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
 
 For example, update only the application on a compatible board using ESP-IDF 5.4 and replace PORT with your serial port.
 
 ```sh
-esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.1-app.bin
+esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.2-app.bin
 ```
 
-See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.1/FLASHING.md) for fresh installation and verification instructions.
+See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.2/FLASHING.md) for fresh installation and verification instructions.
 
 To build the current firmware with ESP-IDF 5.4 on a fresh board, run
 
@@ -153,7 +155,7 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
-After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.1"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
+After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.2"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
 
 ### 2. Python environment & offline verification
 
@@ -209,13 +211,13 @@ ewids-16/
 **Le Tri Dung**  
 School of Electrical and Electronic Engineering, Hanoi University of Science and Technology
 
-Citation metadata for the published v1.0.1 release is provided in [CITATION.cff](CITATION.cff).
+Citation metadata for the published v1.0.2 release is provided in [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @software{le2026ewids16,
   author      = {Le, Tri Dung},
   title       = {{EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3}},
-  version     = {1.0.1},
+  version     = {1.0.2},
   year        = {2026},
   institution = {School of Electrical and Electronic Engineering, Hanoi University of Science and Technology},
   url         = {https://github.com/dunglt69/ewids-16},

@@ -4,7 +4,7 @@
 
 ## 1. Execution model
 
-EWIDS-16 v1.0.1 runs across both Xtensa LX7 cores of the ESP32-S3 under FreeRTOS SMP so frame capture stays decoupled from signal processing, scoring, and user I/O.
+EWIDS-16 v1.0.2 runs across both Xtensa LX7 cores of the ESP32-S3 under FreeRTOS SMP so frame capture stays decoupled from signal processing, scoring, and user I/O.
 
 **Core 0 (PRO_CPU): passive Wi-Fi capture**
 

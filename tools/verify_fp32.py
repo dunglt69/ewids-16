@@ -55,7 +55,8 @@ def verify(folder, logs, port):
             raise ValueError("Unexpected model or threshold")
         if (
             not data.alert.isin([0, 1]).all()
-            or not data.c_fp32.gt(0).all()
+            or not data.c_fp32.between(1, np.iinfo(np.uint32).max).all()
+            or not data.c_fp32.mod(1).eq(0).all()
             or not np.isfinite(data[["s_fp32", "smooth", "c_fp32"]].to_numpy()).all()
         ):
             raise ValueError("Invalid telemetry")

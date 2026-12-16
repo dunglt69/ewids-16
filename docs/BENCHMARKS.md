@@ -1,6 +1,6 @@
 # EWIDS-16 Evaluation and Benchmarks
 
-The current FP32 build uses the 16–16–8–16–16 detector, seed 42 and threshold 9.604947. The application build, C tests, QEMU, UART feature replay and calibration checks below were repeated for v1.0.1. The model comparisons, isolated kernel timings and synthetic workload matrix retain their original measurement conditions.
+The current FP32 build uses the 16–16–8–16–16 detector, seed 42 and threshold 9.604947. Build, host and QEMU checks cover v1.0.2. The physical board recorded the UART and site calibration data on v1.0.1. These numbers have not been remeasured on v1.0.2. The model comparisons, isolated kernel timings and synthetic workload matrix retain their original measurement conditions.
 
 ## 1. ESP32-S3 hardware verification
 
