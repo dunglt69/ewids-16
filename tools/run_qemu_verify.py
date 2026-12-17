@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -129,22 +130,42 @@ def run_host_tests(repo_root: Path, cc: str, logs_dir: Path, tmp_dir: Path) -> d
     subprocess.run([cc, *cflags, f"-I{main_dir}", *core_srcs, str(main_dir / "serial_cli.c"),
                     str(tests_dir / "test_edge_cases.c"), "-lm", "-o", str(bin_edge)], check=True)
 
+    bin_log = tmp_dir / f"test_alert_log{ext}"
+    subprocess.run([cc, *cflags, f"-I{main_dir}", str(main_dir / "alert_log.c"),
+                    str(main_dir / "serial_cli.c"), str(tests_dir / "test_alert_log.c"),
+                    "-lm", "-o", str(bin_log)], check=True)
+    log_out = subprocess.run([str(bin_log)], capture_output=True, text=True, check=True).stdout
     p_out = subprocess.run([str(bin_parity)], capture_output=True, text=True, check=True).stdout
     e_out = subprocess.run([str(bin_edge)], capture_output=True, text=True, check=True).stdout
 
-    combined = f"--- HOST PARITY ---\n{p_out}\n--- EDGE & LIVE-RF NOISE SUITE ---\n{e_out}"
+    combined = f"--- HOST PARITY ---\n{p_out}\n--- EDGE & LIVE-RF NOISE SUITE ---\n{e_out}\n{log_out}"
     (logs_dir / "host_verify.log").write_text(combined, encoding="utf-8")
 
-    def grab_f(pattern: str, text: str) -> float | None:
+    return parse_host_checks(p_out, e_out, log_out, cc)
+
+
+def parse_host_checks(p_out: str, e_out: str, log_out: str, cc: str) -> dict[str, Any]:
+    """Reject truncated logs before they can be published as a passing run."""
+    if "ALL 9 PARITY & ATTACK CHECKS PASSED" not in p_out:
+        raise RuntimeError("Incomplete host parity checks")
+    if "[ALERT-LOG] PASS" not in log_out:
+        raise RuntimeError("Alert log host checks failed")
+
+    def grab_f(pattern: str, text: str) -> float:
         m = re.search(pattern, text)
-        return float(m.group(1)) if m else None
+        if not m or not math.isfinite(float(m.group(1))):
+            raise RuntimeError(f"Missing or non-finite host metric: {pattern}")
+        return float(m.group(1))
 
     m_edge = re.search(r"ALL\s+(\d+)\s*/\s*(\d+)\s+EDGE-CASE", e_out)
+    if not m_edge or int(m_edge.group(1)) == 0 or m_edge.group(1) != m_edge.group(2):
+        raise RuntimeError("Incomplete edge-case checks")
     return {
         "compiler": Path(cc).name,
-        "parity_all_passed": "ALL 9 PARITY & ATTACK CHECKS PASSED" in p_out,
-        "edge_passed": int(m_edge.group(1)) if m_edge else 0,
-        "edge_total": int(m_edge.group(2)) if m_edge else 0,
+        "parity_all_passed": True,
+        "alert_log_pass": True,
+        "edge_passed": int(m_edge.group(1)),
+        "edge_total": int(m_edge.group(2)),
         "max_err_fp32": grab_f(r"max\|FP32-Py\|=([0-9.eE+-]+)", p_out),
         "max_err_s16": grab_f(r"max\|INT16-Py\|=([0-9.eE+-]+)", p_out),
         "max_err_s8": grab_f(r"max\|INT8-Py\|=([0-9.eE+-]+)", p_out),
@@ -174,7 +195,8 @@ def run_qemu_benchmark(
     idf_py = str(idf_path / "tools" / "idf.py")
 
     subprocess.run(
-        [idf_py_exe, idf_py, "-C", str(app_dir), "-B", str(build_dir), "-D", "IDF_TARGET=esp32s3", "build"],
+        [idf_py_exe, idf_py, "-C", str(app_dir), "-B", str(build_dir), "-D", "IDF_TARGET=esp32s3",
+         "-D", f"SDKCONFIG={build_dir / 'sdkconfig'}", "build"],
         env=idf_env,
         check=True,
     )
@@ -243,9 +265,10 @@ def run_qemu_benchmark(
     s8_ok = bool(re.search(r"\[EWIDS-SIMD-CHECK\]\s+S8-16\s*:.*?BitExact=PASS", q_out))
     tv_ok = bool(re.search(r"\[EWIDS-TV-PARITY\].*?->\s*PASS", q_out))
     cal_ok = bool(re.search(r"\[EWIDS-CAL-PROFILE\].*?->\s*PASS", q_out))
+    journal_ok = bool(re.search(r"\[EWIDS-ALERT-LOG\].*?->\s*PASS", q_out))
     reject_ok = bool(re.search(r"\[EWIDS-REJECT-NVS\].*?->\s*PASS", q_out))
     window_ssid_ok = bool(re.search(r"\[EWIDS-WINDOW-SSID\].*?->\s*PASS", q_out))
-    if not (s16_ok and s8_ok and tv_ok and cal_ok and reject_ok and window_ssid_ok):
+    if not (s16_ok and s8_ok and tv_ok and cal_ok and journal_ok and reject_ok and window_ssid_ok):
         raise RuntimeError(f"QEMU verification check failed! Inspect {logs_dir / 'qemu_esp32s3_verify.log'}")
 
     return {
@@ -254,6 +277,7 @@ def run_qemu_benchmark(
         "s8_pie_bitexact": s8_ok,
         "tv_parity_pass": tv_ok,
         "calibration_profile_pass": cal_ok,
+        "alert_log_pass": journal_ok,
         "rejection_storage_pass": reject_ok,
         "window_ssid_pass": window_ssid_ok,
         "microkernel_cycles": {
@@ -295,7 +319,8 @@ def run_production_idf_build(
     idf_py = str(idf_path / "tools" / "idf.py")
 
     b_proc = subprocess.run(
-        [idf_py_exe, idf_py, "-C", str(fw_dir), "-B", str(build_dir), "-D", "IDF_TARGET=esp32s3", "build"],
+        [idf_py_exe, idf_py, "-C", str(fw_dir), "-B", str(build_dir), "-D", "IDF_TARGET=esp32s3",
+         "-D", f"SDKCONFIG={build_dir / 'sdkconfig'}", "build"],
         env=idf_env,
         capture_output=True,
         text=True,
@@ -351,14 +376,16 @@ def run_production_idf_build(
     m_flash_code = re.search(r"Flash Code\s+\S+\s+(\d+)", sz_proc.stdout)
     m_flash_ro = re.search(r"Flash Data\s+\S+\s+(\d+)", sz_proc.stdout)
 
+    if not app_bin_bytes or not (m_diram and m_flash_code and m_flash_ro):
+        raise RuntimeError(f"Missing firmware image or size metrics. Inspect {logs_dir / 'idf_firmware_size.log'}")
     return {
-        "build_ok": bin_path.exists(),
+        "build_ok": True,
         "app_bin_bytes": app_bin_bytes,
         "app_bin_kb": round(app_bin_bytes / 1024.0, 2),
-        "diram_used_bytes": int(m_diram.group(1)) if m_diram else None,
-        "diram_total_bytes": int(m_diram.group(2)) if m_diram else None,
-        "flash_code_bytes": int(m_flash_code.group(1)) if m_flash_code else None,
-        "flash_rodata_bytes": int(m_flash_ro.group(1)) if m_flash_ro else None,
+        "diram_used_bytes": int(m_diram.group(1)),
+        "diram_total_bytes": int(m_diram.group(2)),
+        "flash_code_bytes": int(m_flash_code.group(1)),
+        "flash_rodata_bytes": int(m_flash_ro.group(1)),
     }
 
 
@@ -371,6 +398,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--qemu-bin", type=str, default=None, help="Espressif qemu-system-xtensa path (or QEMU_BIN).")
     parser.add_argument("--skip-qemu", action="store_true")
     parser.add_argument("--skip-idf-build", action="store_true")
+    parser.add_argument(
+        "--artifacts-dir", type=Path,
+        help="Copy the tested production binaries and flash arguments to a new directory.",
+    )
     parser.add_argument("--scratch-dir", type=Path, default=None, help="Temporary build scratch directory.")
     parser.add_argument(
         "--icount-shift",
@@ -386,6 +417,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Optional path to write clean published verification JSON (omitting QEMU wall-clock cycle dicts).",
     )
     args = parser.parse_args(argv)
+    if (args.publish_json or args.artifacts_dir) and (args.skip_qemu or args.skip_idf_build):
+        parser.error("Exporting artifacts or a verification summary requires both QEMU and an ESP-IDF build.")
 
     repo_root = Path(__file__).resolve().parents[1]
     logs_dir = args.logs_dir.resolve() if args.logs_dir else repo_root / "results" / "logs"
@@ -449,6 +482,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                     f"DIRAM={ib['diram_used_bytes']}/{ib['diram_total_bytes']} B"
                 )
 
+        if args.artifacts_dir:
+            built = tmp_dir / "prod_firmware_build"
+            files = ("bootloader/bootloader.bin", "partition_table/partition-table.bin",
+                     "ewids_esp32s3.bin", "flash_args")
+            for name in files:
+                if not (built / name).stat().st_size:
+                    raise RuntimeError(f"Empty release artifact: {name}")
+            args.artifacts_dir.mkdir(parents=True, exist_ok=False)
+            for name in files:
+                dest = args.artifacts_dir / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(built / name, dest)
+
         out_json = logs_dir / "verification_summary.json"
         out_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         print(f"[DONE] Verification summary written to {out_json}")
@@ -468,6 +514,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         "s8_pie_bitexact",
                         "tv_parity_pass",
                         "calibration_profile_pass",
+                        "alert_log_pass",
                         "rejection_storage_pass",
                         "window_ssid_pass",
                     )

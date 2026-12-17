@@ -1,6 +1,6 @@
 # EWIDS-16 Evaluation and Benchmarks
 
-The current FP32 build uses the 16–16–8–16–16 detector, seed 42 and threshold 9.604947. Build, host and QEMU checks cover v1.0.2. The physical board recorded the UART and site calibration data on v1.0.1. These numbers have not been remeasured on v1.0.2. The model comparisons, isolated kernel timings and synthetic workload matrix retain their original measurement conditions.
+The current FP32 build uses the 16–16–8–16–16 detector, seed 42 and threshold 9.604947. The original build snapshot covers v1.0.2. The [journal build](#build-with-local-alert-history) has separate host, QEMU and size checks. The physical board recorded the UART and site calibration data on v1.0.1. No physical rerun is claimed for v1.0.3. The model comparisons, isolated kernel timings and synthetic workload matrix retain their original measurement conditions.
 
 ## 1. ESP32-S3 hardware verification
 
@@ -46,7 +46,7 @@ Compare measurements within each regime. The per-vector UART test includes diffe
 - **Earlier 250 ms synthetic receive pipeline** — 30.09 µs (idle), 30.02 µs (mixed), 29.49 µs for the gate pass (`raw_matrix.csv`).
 - **Per-vector UART replay** — 70.43 µs median and 70.50 µs p95 on all three splits, measured around the on-board scoring routine. The previous median was 67.83 µs (+3.84% in this run). No decision changed.
 
-The application binary occupies 809,056 B (790.09 KiB, 41.15% of the factory slot). The build reports 577,616 B Flash code, 113,264 B Flash read-only data and 243,383 / 341,760 B (71.21%) static DIRAM. Strict C17 tests passed all 9 arithmetic checks (max FP32 error 1.907e-6) and 23 edge cases. QEMU verified INT16/INT8 parity, test vectors, SSID tracking and NVS profile and rejection-record isolation. Only board timings are used above. [Verification](../results/fp32/verification.json)
+The original benchmark build occupies 809,056 B (790.09 KiB, 41.15% of the factory slot). The build reports 577,616 B Flash code, 113,264 B Flash read-only data and 243,383 / 341,760 B (71.21%) static DIRAM. Strict C17 tests passed all 9 arithmetic checks (max FP32 error 1.907e-6) and 23 edge cases. QEMU verified INT16/INT8 parity, test vectors, SSID tracking and NVS profile and rejection-record isolation. Only board timings are used above. [Verification](../results/fp32/verification.json)
 
 ![ESP32-S3 measured kernel latency and memory headroom](../figures/fig06_esp32s3_cycles_simd_and_memory.png)
 
@@ -268,3 +268,10 @@ All 40 fixed variants agreed on every one of the 1,478 Test decisions across CPU
 | LOF | 741.80 | 2,256.80 | 41.654 | 6.608 |
 | Random Forest | 21,849.90 | 254.80 | 22.835 | 0.652 |
 | Isolation Forest | 22,588.80 | 301.20 | 17.434 | 0.445 |
+
+
+### Build with local alert history
+
+The [separate verification run](../results/fp32/alert_log_verification.json) reports a binary of 812,864 B and static DIRAM usage of 243,495 / 341,760 B. The linked image grew by 3,808 B and static DIRAM grew by 112 B. These differences exclude the runtime queue, task stack and other dynamic allocations. The storage task requests a 4,096 B stack.
+
+The host test exercised a continuous 7,200-window episode, a second burst after a 9.75 s gap, the 10 s boundary, partial writes and rollover on an emulated two-sector NOR device. QEMU checked append, reopening the partition and recovery of an interrupted record. No physical power-cut, erase-latency or RF-load result is claimed for this build.

@@ -34,7 +34,9 @@ host-test:
 		firmware/components/ewids_core/src/ewids_simd.c \
 		firmware/components/ewids_core/src/ewids_engine.c \
 		-lm -o .tmp_test_edge && ./.tmp_test_edge
-	rm -f .tmp_test_parity .tmp_test_edge
+	$(CC) -std=c17 -O2 -Wall -Wextra -Werror -Wshadow -Ifirmware/main -Ifirmware/components/ewids_core/include \
+		firmware/tests/test_alert_log.c firmware/main/alert_log.c firmware/main/serial_cli.c -lm -o .tmp_test_log && ./.tmp_test_log
+	rm -f .tmp_test_parity .tmp_test_edge .tmp_test_log
 
 rx-trace:
 	mkdir -p build

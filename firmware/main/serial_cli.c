@@ -111,10 +111,18 @@ void ewids_cli_dispatch_line(char* cmd, const ewids_cli_callbacks_t* cb) {
         if (cb->on_mute) cb->on_mute();
     } else if (strcmp(cmd, "BUZZ:TEST") == 0) {
         if (cb->on_buzz_test) cb->on_buzz_test();
+    } else if (strcmp(cmd, "LOG:STATUS") == 0 || strcmp(cmd, "LOG:READ") == 0) {
+        if (cb->on_log) cb->on_log(0, strcmp(cmd, "LOG:STATUS") == 0);
+    } else if (strncmp(cmd, "LOG:READ:", 9) == 0) {
+        char* end;
+        errno = 0;
+        uintmax_t id = strtoumax(cmd + 9, &end, 10);
+        if (!isdigit((unsigned char)cmd[9]) || errno || !id || *end || id > UINT64_MAX) arg_error();
+        else if (cb->on_log) cb->on_log((uint64_t)id, false);
     } else if (strcmp(cmd, "STATUS") == 0) {
         if (cb->on_status) cb->on_status();
     } else if (strcmp(cmd, "HELP") == 0) {
-        printf("@EWIDS_EVT:{\"evt\":\"HELP\",\"cmds\":[\"STATUS\",\"CAL[:N]\",\"NVS:ERASE\","
+        printf("@EWIDS_EVT:{\"evt\":\"HELP\",\"cmds\":[\"STATUS\",\"LOG:STATUS\",\"LOG:READ[:ID]\",\"CAL[:N]\",\"NVS:ERASE\","
                "\"HOP:0|1\",\"CH:1..13\",\"DWELL:1..40\",\"OLED:ON|SLEEP|WAKE\",\"TELEM:0|1\","
                "\"SIREN:1..3\",\"MUTE\",\"BUZZ:TEST\",\"MODE:LIVE|REPLAY\",\"RCAL[:N]\",\"RRESET\",\"RWIN,...\"]}\n");
         fflush(stdout);

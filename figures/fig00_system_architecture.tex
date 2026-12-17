@@ -34,7 +34,7 @@
   \path[panel] (5.38,0) rectangle (14.48,4.26);
   \path[panel] (14.70,0) rectangle (17.78,4.26);
   \node[title] at (.18,3.98) {Core 0 (PRO\_CPU)};
-  \node[title] at (5.56,3.98) {Core 1 (APP\_CPU)};
+  \node[title] at (5.56,3.98) {Core 1 and storage worker};
   \node[title] at (14.88,3.98) {Local outputs};
 
   \begin{scope}[shift={(1.54,3.02)},draw=acadBlueDraw,line width=.72pt]
@@ -77,7 +77,7 @@
   \node[teal,minimum width=2.34cm] (cal) at (9.34,.61)
     {\textbf{Calibration}\\[-1pt]{\scriptsize Clean-window gate}};
   \node[teal,minimum width=2.37cm] (nvs) at (12.19,.61)
-    {\textbf{NVS calibration}\\[-1pt]{\scriptsize Version and CRC-32}};
+    {\textbf{NVS calibration}\\[-1pt]{\scriptsize Profile and CRC-32}};
   \draw[profile] (dsp.south) -- (cal.north);
   \draw[profile] (cal.east) -- (nvs.west);
   \draw[profile] (nvs.north) -- (score.south);
@@ -85,12 +85,18 @@
   \node[rose,minimum width=2.37cm] (decision) at (12.19,3.32)
     {\textbf{Alert decision}\\[-1pt]{\scriptsize Filter, threshold, debounce}};
   \draw[flow] (score.north) -- (decision.south);
+  \node[blue,minimum width=2.04cm] (queue) at (9.30,3.32)
+    {\textbf{Event queue}\\[-1pt]{\scriptsize Live alerts only}};
+  \node[teal,minimum width=2.16cm] (journal) at (6.78,3.32)
+    {\textbf{Flash journal}\\[-1pt]{\scriptsize Circular storage}};
+  \draw[flow] (decision.west) -- (queue.east);
+  \draw[flow] (queue.west) -- (journal.east);
   \node[rose,minimum width=2.53cm] (alarm) at (16.27,3.12)
     {\textbf{Alert indicators}\\[-1pt]{\scriptsize LED and buzzer}};
   \node[blue,minimum width=2.53cm] (oled) at (16.27,2.04)
     {\textbf{OLED display}\\[-1pt]{\scriptsize Status, SSID / BSSID}};
   \node[teal,minimum width=2.53cm] (uart) at (16.27,.77)
-    {\textbf{USB / UART}\\[-1pt]{\scriptsize PC log (optional)}};
+    {\textbf{USB / UART}\\[-1pt]{\scriptsize Lab measurements}};
   \coordinate (state) at (14.05,3.32);
   \draw[wire] (decision.east) -- (state);
   \draw[flow] (state) |- (alarm.west);

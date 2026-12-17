@@ -143,7 +143,6 @@ def fig01_dsp_bode_and_frontend(res_dir: Path, out_dir: Path) -> None:
 
 def fig02_paradigm_leaderboard_seen_vs_zeroday(res_dir: Path, out_dir: Path) -> None:
     proto = pd.read_csv(res_dir / "ewids_protocol_comparison_5baselines.csv")
-    qdf = pd.read_csv(res_dir / "ewids_quantization_study.csv").set_index("variant")
     model_order = [
         ("EWIDS-16 (QAT INT16 PIE SIMD)", "EWIDS-16"),
         ("KitNET (Mirsky et al., NDSS)", "KitNET"),
@@ -164,11 +163,7 @@ def fig02_paradigm_leaderboard_seen_vs_zeroday(res_dir: Path, out_dir: Path) -> 
     pr_loaso = get_metric("Zero_Day_Family_LOASO", "pr_auc")
     flash_kb = get_metric("Zero_Day_Family_LOASO", "flash_kb")
 
-    # Align EWIDS-16 point with deployed FP32 model (4.44 KiB, identical seed-42 F1 0.9754)
-    flash_kb[0] = float(qdf.loc["EWIDS-16 FP32", "weight_flash_kb"])
-    pr_loaso[0] = float(qdf.loc["EWIDS-16 FP32", "vault_pr_auc"])
-    f1_chrono[0] = float(qdf.loc["EWIDS-16 FP32", "vault_f1_raw"])
-    f1_loaso[0] = float(qdf.loc["EWIDS-16 FP32", "vault_f1_raw"])
+    # Keep all three columns on the same kernel and split as the protocol CSV.
     short_names = [s for _, s in model_order]
 
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.0), gridspec_kw={"width_ratios": [1.30, 1.0]})
@@ -178,7 +173,7 @@ def fig02_paradigm_leaderboard_seen_vs_zeroday(res_dir: Path, out_dir: Path) -> 
     w = 0.25
     ax.bar(x - w, f1_rand, width=w, color=C_SKY, edgecolor="white", linewidth=0.45, label="Random 80/20 (Leaky)")
     ax.bar(x, f1_chrono, width=w, color=C_TEAL, edgecolor="white", linewidth=0.45, label="Chrono + 15s Purge")
-    ax.bar(x + w, f1_loaso, width=w, color=C_OUR, edgecolor="white", linewidth=0.45, label="Zero-Day LOASO")
+    ax.bar(x + w, f1_loaso, width=w, color=C_OUR, edgecolor="white", linewidth=0.45, label="LOASO")
     ax.set_xticks(x)
     ax.set_xticklabels(short_names, rotation=20, ha="right", fontsize=8.4)
     ax.get_xticklabels()[0].set_fontweight("bold")
@@ -189,7 +184,7 @@ def fig02_paradigm_leaderboard_seen_vs_zeroday(res_dir: Path, out_dir: Path) -> 
 
     ax2 = axes[1]
     offsets = {
-        "EWIDS-16": (-12, 9),
+        "EWIDS-16": (0, 7),
         "KitNET": (7, -10),
         "OC-SVM": (-44, 6),
         "IForest": (7, -3),
@@ -213,11 +208,11 @@ def fig02_paradigm_leaderboard_seen_vs_zeroday(res_dir: Path, out_dir: Path) -> 
     ax2.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v)}"))
     ax2.set_ylim(0.78, 1.025)
     ax2.set_yticks([0.80, 0.85, 0.90, 0.95, 1.00])
-    ax2.set_xlabel("Model Flash Footprint (KiB, log)")
-    ax2.set_ylabel("Held-Out Test PR-AUC (Zero-Day)")
+    ax2.set_xlabel("Estimated size (KiB, log)")
+    ax2.set_ylabel("Average precision (LOASO)")
     ax2.legend(
         handles=[
-            plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_OUR, markersize=6, label="EWIDS-16 FP32"),
+            plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_OUR, markersize=6, label="EWIDS-16 INT16"),
             plt.Line2D([0], [0], marker="o", color="w", markerfacecolor=C_BLUE, markersize=6, label="Unsup. Base"),
             plt.Line2D([0], [0], marker="^", color="w", markerfacecolor=C_SLATE, markersize=6, label="Sup. LOASO"),
         ],
@@ -674,15 +669,15 @@ def fig05_calibration_resilience(res_dir: Path, out_dir: Path, vinfo: dict[str, 
     ax.legend(loc="upper center", ncol=2, fontsize=7.9, columnspacing=0.9)
 
     ax2 = axes[1]
-    host_scores = vinfo.get("host_parity", {}).get("scenario_smooth_scores", {})
+    host_scores = vinfo["host_parity"]["scenario_smooth_scores"]
     cases = ["Clean 12-AP", "Deauth (+Cal)", "Disas", "(Re)Assoc", "Rogue AP", "Evil Twin"]
     vals = [
-        float(host_scores.get("clean_12ap", 0.0)),
-        float(host_scores.get("deauth_cal", 10.5)),
-        float(host_scores.get("disas", 10.4)),
-        float(host_scores.get("reassoc", 12.6)),
-        float(host_scores.get("rogue_ap", 10.4)),
-        float(host_scores.get("evil_twin", 14.3)),
+        float(host_scores["clean_12ap"]),
+        float(host_scores["deauth_cal"]),
+        float(host_scores["disas"]),
+        float(host_scores["reassoc"]),
+        float(host_scores["rogue_ap"]),
+        float(host_scores["evil_twin"]),
     ]
     cal_path = res_dir / "fp32" / "calibration.json"
     if cal_path.is_file():
@@ -691,7 +686,7 @@ def fig05_calibration_resilience(res_dir: Path, out_dir: Path, vinfo: dict[str, 
         tau = float(meta["tau_fp32"])
     y = np.arange(len(cases))
     ax2.barh(y, vals, color=[C_TEAL] + [C_OUR] * 5, height=0.56, edgecolor="white", linewidth=0.45)
-    tau_line = ax2.axvline(tau, color=C_DARK, lw=1.4, ls="--", label=rf"$\tau$ ({tau:.2f})")
+    tau_line = ax2.axvline(tau, color=C_DARK, lw=1.4, ls="--", label=r"$\tau$")
     ax2.set_yticks(y)
     ax2.set_yticklabels(cases, fontsize=8.8)
     ax2.invert_yaxis()
@@ -762,8 +757,8 @@ def fig06_esp32s3_cycles_simd_and_memory(res_dir: Path, out_dir: Path, vinfo: di
     save_i16_pct = ((w_fp32 - w_i16) / (slot_kb * 1024.0)) * 100.0
 
     mem_items = [
-        ("App / 1,920 KiB\nFlash slot", app_kb / slot_kb * 100.0, C_BLUE),
-        ("Static DIRAM\n(333.8 KiB)", diram_used_kb / diram_tot_kb * 100.0, C_TEAL),
+        (f"App / {slot_kb:,.0f} KiB\nFlash slot", app_kb / slot_kb * 100.0, C_BLUE),
+        (f"Static DIRAM\n({diram_tot_kb:.1f} KiB)", diram_used_kb / diram_tot_kb * 100.0, C_TEAL),
         ("Runtime heap\n(load matrix)", ram_used_pct, C_SKY),
         ("FP32 weights\nvs Flash slot", weights_pct, C_OUR),
     ]
@@ -779,7 +774,7 @@ def fig06_esp32s3_cycles_simd_and_memory(res_dir: Path, out_dir: Path, vinfo: di
         elif i == 2:
             ax2.text(used_pct + 2.5, i, f"{used_pct:.1f}% used\n({sram_free_min_kb:.1f} KiB free)", va="center", ha="left", fontsize=7.2, color=C_DARK, zorder=4)
         else:
-            ax2.text(4.5, i, f"4,548 B ({weights_pct:.2f}% slot)\nINT16 saves 2,048 B ({save_i16_pct:.2f}%)", va="center", ha="left", fontsize=7.1, color=C_OUR, fontweight="bold", zorder=4)
+            ax2.text(4.5, i, f"{w_fp32:,} B ({weights_pct:.2f}% slot)\nINT16 saves {w_fp32 - w_i16:,} B ({save_i16_pct:.2f}%)", va="center", ha="left", fontsize=7.1, color=C_OUR, fontweight="bold", zorder=4)
 
     ax2.set_yticks(y2)
     ax2.set_yticklabels([m[0] for m in mem_items], fontsize=8.0)
@@ -804,10 +799,10 @@ def fig07_quantization_pareto_and_sqnr(res_dir: Path, out_dir: Path, board: Path
     fig, axes = plt.subplots(1, 2, figsize=(7.4, 2.95), gridspec_kw={"width_ratios": [1.05, 1.18]})
 
     quant_order = [
-        ("EWIDS-16 QAT INT16 PIE SIMD", "QAT INT16\n(2,500 B)", C_BLUE),
-        ("EWIDS-16 PTQ INT16", "PTQ INT16\n(2,500 B)", C_TEAL),
-        ("EWIDS-16 INT8 Per-Channel (Ablation)", "INT8 Ch.\n(1,892 B)", C_PLUM),
-        ("EWIDS-16 INT8 Per-Tensor PIE SIMD", "INT8 Tens.\n(1,624 B)", C_GOLD),
+        ("EWIDS-16 QAT INT16 PIE SIMD", "QAT INT16", C_BLUE),
+        ("EWIDS-16 PTQ INT16", "PTQ INT16", C_TEAL),
+        ("EWIDS-16 INT8 Per-Channel (Ablation)", "INT8 Ch.", C_PLUM),
+        ("EWIDS-16 INT8 Per-Tensor PIE SIMD", "INT8 Tens.", C_GOLD),
     ]
     ax = axes[0]
     x = np.arange(len(quant_order))
@@ -817,11 +812,12 @@ def fig07_quantization_pareto_and_sqnr(res_dir: Path, out_dir: Path, board: Path
     for bar, s_val, f1_val in zip(bars, sqnrs, f1s):
         ax.text(bar.get_x() + bar.get_width() / 2.0, s_val + 1.6, f"{s_val:.1f} dB\nF1={f1_val:.4f}", ha="center", va="bottom", fontsize=7.2, color=C_DARK)
     ax.set_xticks(x)
-    ax.set_xticklabels([lbl for _, lbl, _ in quant_order], fontsize=7.9)
+    ax.set_xticklabels([f"{lbl}\n({int(qdf.loc[k, 'weight_bytes']):,} B)" for k, lbl, _ in quant_order], fontsize=7.9)
     ax.set_ylim(0, 86)
     ax.set_yticks([0, 20, 40, 60, 80])
     ax.set_ylabel("Score Fidelity SQNR vs FP32 (dB)")
-    ax.set_title("(a) Quantization fidelity (FP32 ref: F1=0.9754)", fontsize=8.9, pad=5)
+    fp32_f1 = float(qdf.loc["EWIDS-16 FP32", "vault_f1_raw"])
+    ax.set_title(f"(a) Quantization fidelity (FP32 ref: F1={fp32_f1:.4f})", fontsize=8.9, pad=5)
 
     ax2 = axes[1]
     w_fp32 = int(qdf.loc["EWIDS-16 FP32", "weight_bytes"])
@@ -836,12 +832,12 @@ def fig07_quantization_pareto_and_sqnr(res_dir: Path, out_dir: Path, board: Path
 
     ax2.plot([w_i8, w_i16, w_fp32], [t_i8_pie, t_i16_pie, t_fp32_2r], color=C_SLATE, ls="--", lw=1.1, alpha=0.75, zorder=2)
     pts = [
-        (w_fp32, t_fp32_2r, C_OUR, "D", 66, "FP32 2-row (deployed)\n4,548 B · 29.81 µs", (-10, -14), "right", True),
-        (w_fp32, t_fp32_1r, C_SLATE, "s", 40, "FP32 1-row (38.03 µs)", (-10, 8), "right", False),
-        (w_i16, t_i16_pie, C_BLUE, "o", 52, "QAT INT16 PIE\n2,500 B · 44.06 µs (+48%)", (8, 14), "left", False),
-        (w_i8, t_i8_pie, C_GOLD, "^", 52, "INT8 PIE\n1,624 B · 48.20 µs (+62%)", (-12, -26), "left", False),
-        (w_i8, t_i8_scl, C_PLUM, "^", 38, "INT8 scalar (74.53 µs)", (6, -13), "left", False),
-        (w_i16, t_i16_scl, C_SKY, "o", 38, "INT16 scalar (77.30 µs)", (8, -3), "left", False),
+        (w_fp32, t_fp32_2r, C_OUR, "D", 66, f"FP32 2-row (deployed)\n{w_fp32:,} B · {t_fp32_2r:.2f} µs", (-10, -14), "right", True),
+        (w_fp32, t_fp32_1r, C_SLATE, "s", 40, f"FP32 1-row ({t_fp32_1r:.2f} µs)", (-10, 8), "right", False),
+        (w_i16, t_i16_pie, C_BLUE, "o", 52, f"QAT INT16 PIE\n{w_i16:,} B · {t_i16_pie:.2f} µs ({t_i16_pie / t_fp32_2r - 1:+.0%})", (8, 14), "left", False),
+        (w_i8, t_i8_pie, C_GOLD, "^", 52, f"INT8 PIE\n{w_i8:,} B · {t_i8_pie:.2f} µs ({t_i8_pie / t_fp32_2r - 1:+.0%})", (-12, -26), "left", False),
+        (w_i8, t_i8_scl, C_PLUM, "^", 38, f"INT8 scalar ({t_i8_scl:.2f} µs)", (6, -13), "left", False),
+        (w_i16, t_i16_scl, C_SKY, "o", 38, f"INT16 scalar ({t_i16_scl:.2f} µs)", (8, -3), "left", False),
     ]
     for wx, ty, col, mk, sz, txt, (dx, dy), ha, is_dep in pts:
         ax2.scatter(wx, ty, s=sz, color=col, marker=mk, edgecolors="white", linewidths=0.7, zorder=4 if is_dep else 3)

@@ -107,6 +107,10 @@ if __name__ == "__main__":
         "uint64_t window_epoch = g_live_epoch_us;\n"
         '    ESP_ERROR_CHECK(xTaskCreatePinnedToCore(lab_source,"lab",4096,NULL,6,NULL,0)==pdPASS ? ESP_OK : ESP_FAIL);',
     )
+    # Keep the real journal and the last rejected calibration isolated from lab traffic.
+    replace(app, "ewids_alert_store_start();", "/* live journal disabled in lab */")
+    replace(app, "ewids_nvs_save_reject(&rejected)", "false")
+    replace(app, "ewids_nvs_load_reject(&g_last_reject)", "false")
     replace(app, "ewids_nvs_load_profile(&g_dsp_ctx)", "false")
     replace(app, "ewids_nvs_save_profile(&g_dsp_ctx)", "true /* RAM only */")
     replace(app, "CAL_SAVED_NVS", "LAB_CAL_RAM_ONLY")

@@ -46,10 +46,10 @@ class Fp32ReleaseTests(unittest.TestCase):
         import ewids
 
         cmake = (ROOT / "firmware/CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn('set(PROJECT_VER "1.0.2")', cmake)
+        self.assertIn('set(PROJECT_VER "1.0.3")', cmake)
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "1.0.2"', pyproject)
-        self.assertEqual(ewids.__version__, "1.0.2")
+        self.assertIn('version = "1.0.3"', pyproject)
+        self.assertEqual(ewids.__version__, "1.0.3")
         citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
         self.assertIn(f'version: "{ewids.__version__}"', citation.splitlines())
         self.assertFalse((ROOT / "results/h32").exists())
@@ -72,6 +72,14 @@ class Fp32ReleaseTests(unittest.TestCase):
             "window_ssid_pass",
         ):
             self.assertTrue(ver["qemu"][key], msg=key)
+
+    def test_alert_journal_build(self):
+        v = json.loads((OUT / "alert_log_verification.json").read_text())
+        self.assertTrue(v["host_parity"]["alert_log_pass"])
+        self.assertTrue(v["qemu"]["alert_log_pass"])
+        self.assertTrue(v["idf_build"]["build_ok"])
+        self.assertLessEqual(v["idf_build"]["app_bin_bytes"], 0x1E0000)
+        self.assertLess(v["idf_build"]["diram_used_bytes"], v["idf_build"]["diram_total_bytes"])
 
     def test_load(self):
         df = pd.read_csv(OUT / "raw_matrix.csv")

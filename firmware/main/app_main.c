@@ -1,5 +1,5 @@
 /*
- * EWIDS-16 Production Firmware for ESP32-S3 (ESP-IDF v5.4)
+ * EWIDS-16 Production Firmware for ESP32-S3
  * Passive Dual-Core 2.4 GHz IEEE 802.11 Intrusion Detection Sensor
  *
  * Core 0 (PRO_CPU): Passive Wi-Fi promiscuous callback -> Layer-2 parser -> 512-slot SPSC ring.
@@ -23,6 +23,7 @@
 #include "esp_timer.h"
 
 #include "alert_io.h"
+#include "alert_store.h"
 #include "board_config.h"
 #include "ewids_engine.h"
 #include "ewids_fp32.h"
@@ -580,6 +581,7 @@ static void cli_mode_live(void) {
 }
 
 static void cli_mode_replay(void) {
+    if (g_run_mode == EWIDS_MODE_LIVE_RF) ewids_alert_store_finish();
     g_run_mode          = EWIDS_MODE_REPLAY_UART;
     g_replay_last_rx_us = esp_timer_get_time();
     g_replay_has_prev   = false;
@@ -614,6 +616,7 @@ static void cli_replay_cal(uint32_t target_wins) {
     g_replay_cal_ctx.calibrated = true;
     g_replay_cal_ctx.cal_state  = EWIDS_CAL_LOCKED_CLEAN;
     ewids_request_calibration(&g_replay_cal_ctx, target_wins);
+    if (g_run_mode == EWIDS_MODE_LIVE_RF) ewids_alert_store_finish();
     g_run_mode = EWIDS_MODE_REPLAY_UART;
     g_replay_last_rx_us = esp_timer_get_time();
     taskENTER_CRITICAL(&g_ui_mux);
@@ -792,6 +795,7 @@ static const ewids_cli_callbacks_t CLI_CBS = {
     .on_mute          = cli_mute,
     .on_buzz_test     = cli_buzz_test,
     .on_wake          = cli_wake,
+    .on_log           = ewids_alert_store_query,
     .on_status        = cli_status
 };
 
@@ -842,6 +846,7 @@ static void core1_monitor_task(void* arg) {
         }
         taskEXIT_CRITICAL(&g_ui_mux);
         if (cal_req) {
+            ewids_alert_store_finish();
             g_live_consec_alerts = 0U;
             g_nvs_save_pending = true;
             /* Discard any partial window that predates the request. */
@@ -884,6 +889,9 @@ static void core1_monitor_task(void* arg) {
             /* Live confirmation gate: ignore post-hop settle window unless attack persists on window 2 */
             bool raw_for_debounce = res.is_alert && !res.in_hop_warmup;
             bool confirmed_alert  = ewids_debounce_step(raw_for_debounce, &g_live_consec_alerts, EWIDS_CFG_DEBOUNCE_WINS);
+
+            const char* tag = confirmed_alert ? (res.attack_name ? res.attack_name : "L2_ANOMALY") : NULL;
+            ewids_alert_store_window(window.start_us, window.channel, tag, res.smooth_score);
 
             if (prev_cal_state == EWIDS_CAL_RUNNING && g_dsp_ctx.cal_state == EWIDS_CAL_REJECTED_CONTAMINATED) {
                 const ewids_reject_info_t rejected = {
@@ -1070,6 +1078,7 @@ void app_main(void) {
     ewids_oled_render_splash("EWIDS-16", "PASSIVE WI-FI IDS", 10, "SETTING UP...", "FW " EWIDS_FW_VERSION);
 
     ewids_nvs_init();
+    ewids_alert_store_start();
     g_reject_saved = ewids_nvs_load_reject(&g_last_reject);
     bool profile_loaded = ewids_nvs_load_profile(&g_dsp_ctx);
     if (profile_loaded) {

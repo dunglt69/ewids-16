@@ -71,7 +71,7 @@ Complete 22-model tables, per-attack recall, DSP/component ablations, and CPU/GP
 
 ### Deterministic UART feature parity
 
-The v1.0.1 hardware run remains the source for the UART and site calibration results below. The v1.0.2 build adds separate QEMU verification for rejection storage and tightens the reference kernels and replay checks. The production model, thresholds and profile format are unchanged.
+The v1.0.1 hardware run remains the source for the UART and site calibration results below. The v1.0.3 journal has separate host, QEMU and build checks. The production model, thresholds and profile format are unchanged.
 
 Replaying all 3,720 AWID3 calibration, Dev, and Test feature vectors over UART to an ESP32-S3-DevKitC-1U (no labels sent to the MCU) matched Python on **every decision** (`0` mismatches, max score difference `3.76e-6`; [results/fp32/parity.json](results/fp32/parity.json)):
 
@@ -83,7 +83,7 @@ Replaying all 3,720 AWID3 calibration, Dev, and Test feature vectors over UART t
 
 ### Receive-path load & resource footprint
 
-- **Build resources ([verification.json](results/fp32/verification.json))** — 809,056 B (790.09 KiB, 41.15% of a 1,920 KiB partition) and 243,383 / 341,760 B (71.21%) static DIRAM.
+- **Build used for the original comparison ([verification.json](results/fp32/verification.json))** — 809,056 B (790.09 KiB, 41.15% of a 1,920 KiB partition) and 243,383 / 341,760 B (71.21%) static DIRAM.
 - **Earlier lab measurements, pre-warmed 3 x 5 min isolated synthetic frame replays ([raw_matrix.csv](results/fp32/raw_matrix.csv)):** After a 12-minute thermal pre-warm (`42.1 -> 47.1 °C`), all **`3,600 / 3,600`** measured windows stayed `LOCKED_CLEAN` at steady **`47.1 °C`** median across `idle` (`47.1 °C`), `mixed` (`47.1 °C`), and `stress` (`47.1-48.1 °C`), with zero SPSC drops/sheds/overflows and `win_us` p95 of **`1.828 ms`** (idle), **`1.315 ms`** (mixed), and **`1.328 ms`** (stress; max `2.345 ms` vs 250 ms deadline).
 - **Scoring latency** — The board took 70.43 µs median and 70.50 µs p95 in the per-vector UART replay. Earlier measurements were 29.81 µs for the isolated kernel and 30.09 / 30.02 µs in the idle / mixed synthetic receive pipeline. The UART figure excludes serial transfer time. See [measurement conditions](docs/BENCHMARKS.md).
 
@@ -127,24 +127,32 @@ Full KiCad schematic, BOM, pinout, and 0-error ERC report are in [docs/HARDWARE.
 
 ---
 
+## Local alert history
+
+Firmware v1.0.3 records confirmed **live** alerts on the board. You can disconnect the computer while monitoring. A 10-second quiet interval closes an episode. Shorter gaps increment a burst count. The journal keeps up to 28,672 episodes in a dedicated 1,792 KiB Flash partition. It stores relative times, channel and score summaries. It omits SSIDs, MAC addresses and packet contents.
+
+Read the most recent entries over USB with the serial monitor closed. Replace PORT with the connected device.
+
+```sh
+python tools/read_alerts.py --port PORT --status
+python tools/read_alerts.py --port PORT --limit 10
+```
+
+The published v1.0.2 images predate the journal. The v1.0.3 build needs the [new partition table](firmware/partitions.csv) as well as the application. On an older partition table, monitoring continues with logging disabled. See [storage and recovery](docs/ARCHITECTURE.md#local-alert-journal) and [build evidence](results/fp32/alert_log_verification.json). The hardware latency measurements above predate this change.
+
 ## Quick Start
 
 ### 1. Install firmware
 
-Download the matching image and `SHA256SUMS` from [v1.0.2](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.2). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
+Download [v1.0.3](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.3) and verify `SHA256SUMS`. Use [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.3/FLASHING.md) for the commands. The target is an unencrypted ESP32-S3 development board. Back up the existing layout and check that `0x1f0000` through `0x3affff` is available for the journal.
 
-| Installation | Image | Offset | Effect on calibration |
-| --- | --- | --- | --- |
-| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.2-app.bin` | `0x10000` | Preserves NVS |
-| Fresh installation | `ewids16-esp32s3-v1.0.2-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
+| Installation | Files and offsets | Saved calibration |
+| --- | --- | --- |
+| Standard EWIDS v1.0.1 or v1.0.2 board | `-partitions.bin` at `0x8000` and `-app.bin` at `0x10000` in one write | Preserved |
+| Board already using the journal layout | `-app.bin` at `0x10000` | Preserved |
+| Fresh installation | `-merged.bin` at `0x0` | **Overwritten** |
 
-For example, update only the application on a compatible board using ESP-IDF 5.4 and replace PORT with your serial port.
-
-```sh
-esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.2-app.bin
-```
-
-See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.2/FLASHING.md) for fresh installation and verification instructions.
+After startup, send `LOG:STATUS` at 115200 baud. Expect `writable=1` and `slots=28672`. On the old partition table, an application-only update leaves monitoring active and history unavailable.
 
 To build the current firmware with ESP-IDF 5.4 on a fresh board, run
 
@@ -155,7 +163,7 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
-After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.2"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
+After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.3"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
 
 ### 2. Python environment & offline verification
 
@@ -211,13 +219,13 @@ ewids-16/
 **Le Tri Dung**  
 School of Electrical and Electronic Engineering, Hanoi University of Science and Technology
 
-Citation metadata for the published v1.0.2 release is provided in [CITATION.cff](CITATION.cff).
+Citation metadata for the published v1.0.3 release is provided in [CITATION.cff](CITATION.cff).
 
 ```bibtex
 @software{le2026ewids16,
   author      = {Le, Tri Dung},
   title       = {{EWIDS-16: A Passive Dual-Branch Edge Intrusion Detection System for 2.4 GHz Wi-Fi on ESP32-S3}},
-  version     = {1.0.2},
+  version     = {1.0.3},
   year        = {2026},
   institution = {School of Electrical and Electronic Engineering, Hanoi University of Science and Technology},
   url         = {https://github.com/dunglt69/ewids-16},

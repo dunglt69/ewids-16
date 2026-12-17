@@ -2,7 +2,7 @@
 
 This guide covers end-to-end setup and reproduction from a fresh clone: Python environment setup, flashing prebuilt or source-built ESP32-S3 firmware, offline C17/Python/QEMU checks, AWID3 dataset preparation, multi-seed ML benchmarks, figure generation, and ESP32-S3 hardware profiling.
 
-Keep temporary outputs in a private directory outside the repository (`OUT`). Set `DATA` to the directory holding the derived AWID3 Parquet splits, `FIXTURE` to a local synthetic 802.11 PCAP fixture, and `PORT` to an authorized ESP32-S3 serial port (for example `/dev/ttyUSB0` or `COM10`). No raw wireless captures, AWID3 files, or local network identifiers are bundled in this repository.
+Keep temporary outputs in a private directory outside the repository (`OUT`). Set `DATA` to the directory holding the derived AWID3 Parquet splits, `FIXTURE` to the folder containing the synthetic capture, metadata and labels listed in `results/device/fixture.sha256`, and `PORT` to an authorized ESP32-S3 serial port (for example `/dev/ttyUSB0` or `COM10`). No raw wireless captures, AWID3 files, or local network identifiers are bundled in this repository.
 
 ## 1. Prerequisites and Python setup
 
@@ -33,20 +33,15 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 ## 2. Firmware installation on ESP32-S3
 
-Download the matching image and `SHA256SUMS` from [v1.0.2](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.2). Verify the file digest first. Choose **one** image for an unencrypted ESP32-S3 development board.
+Download [v1.0.3](https://github.com/dunglt69/ewids-16/releases/tag/v1.0.3) and verify `SHA256SUMS`. Use [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.3/FLASHING.md) for the commands. The target is an unencrypted ESP32-S3 development board. Back up the existing layout and check that `0x1f0000` through `0x3affff` is available for the journal.
 
-| Installation | Image | Offset | Effect on calibration |
-| --- | --- | --- | --- |
-| Update an existing EWIDS board with the same bootloader and partition table | `ewids16-esp32s3-v1.0.2-app.bin` | `0x10000` | Preserves NVS |
-| Fresh installation | `ewids16-esp32s3-v1.0.2-merged.bin` | `0x0` | Overwrites NVS, including the saved profile |
+| Installation | Files and offsets | Saved calibration |
+| --- | --- | --- |
+| Standard EWIDS v1.0.1 or v1.0.2 board | `-partitions.bin` at `0x8000` and `-app.bin` at `0x10000` in one write | Preserved |
+| Board already using the journal layout | `-app.bin` at `0x10000` | Preserved |
+| Fresh installation | `-merged.bin` at `0x0` | **Overwritten** |
 
-For example, update only the application on a compatible board using ESP-IDF 5.4 and replace PORT with your serial port.
-
-```sh
-esptool.py --chip esp32s3 -p PORT -b 460800 write_flash 0x10000 ewids16-esp32s3-v1.0.2-app.bin
-```
-
-See [FLASHING.md](https://github.com/dunglt69/ewids-16/releases/download/v1.0.2/FLASHING.md) for fresh installation and verification instructions.
+After startup, send `LOG:STATUS` at 115200 baud. Expect `writable=1` and `slots=28672`. On the old partition table, an application-only update leaves monitoring active and history unavailable.
 
 ### Build and flash from source
 
@@ -59,7 +54,7 @@ idf.py build
 idf.py -p "$PORT" flash monitor
 ```
 
-After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.2"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
+After calibration, send `STATUS` at 115200 baud. A build from this source reports `fw="1.0.3"`, `model="EWIDS-16 FP32"`, and `mode=0` (live capture).
 
 ## 3. Offline verification (no dataset or board required)
 
@@ -80,10 +75,10 @@ make rx-trace
 If ESP-IDF and Espressif QEMU are installed, run the combined host C17, ESP32-S3 QEMU, and production firmware build check:
 
 ```sh
-python tools/run_qemu_verify.py --logs-dir "$OUT/verification"
+python tools/run_qemu_verify.py --logs-dir "$OUT/verification" --artifacts-dir "$OUT/tested-images"
 ```
 
-Pass `--publish-json` to refresh `results/fp32/verification.json` without emulator cycle counts (QEMU cycles are excluded from hardware latency claims).
+Use a new output directory for the verified images. Pass `--publish-json "$OUT/verification.json"` to a full run to export the checks without emulator cycle counts. Keep the original benchmark evidence separate. The journal build has its own [verification file](../results/fp32/alert_log_verification.json).
 
 ## 4. AWID3 dataset preparation and offline ML benchmarks
 
@@ -149,7 +144,7 @@ This test validates the full Core 0 parser, SPSC ring buffer, 250 ms window coll
 python tools/prepare_lab.py "$FIXTURE" "$OUT/lab" --windows 1200 --prewarm-windows 2880
 ```
 
-Build and flash the isolated ESP-IDF project generated in `$OUT/lab/firmware` onto the test board (it embeds the checked synthetic fixture and disables Wi-Fi RX and NVS writes; never distribute this test image). Close other serial monitors, then capture and summarize:
+Build and flash the isolated ESP-IDF project generated in `$OUT/lab/firmware` onto the test board (it embeds the checked synthetic fixture and disables Wi-Fi RX, calibration persistence and the live journal; never distribute this test image). Close other serial monitors, then capture and summarize:
 
 ```sh
 python tools/capture_lab.py "$PORT" "$OUT/raw" --windows 1200 --prewarm-windows 2880
@@ -160,10 +155,24 @@ python tools/summarize_lab.py "$OUT/raw" "$OUT/load" --windows 1200
 
 ### 6.2 Production UART feature replay
 
-Restore the application built from `firmware/` and check `STATUS` for `fw="1.0.2"`, `model="EWIDS-16 FP32"` and `mode=0` before and after replay. Keep the isolated lab image separate.
+Restore the application built from `firmware/` and check `STATUS` for `fw="1.0.3"`, `model="EWIDS-16 FP32"` and `mode=0` before and after replay. Keep the isolated lab image separate.
 
 ```sh
 python tools/verify_fp32.py "$DATA" "$OUT/replay" --port "$PORT"
 ```
 
 `verify_fp32.py` replays all 698 calibration, 1,544 Dev, and 1,478 Test feature vectors in chronological order without transmitting labels, resetting causal filter history at scenario boundaries and gaps, and returning the board to `LIVE` after each split. It asserts zero decision mismatches against Python, checks the frozen Test vault SHA-256, verifies score agreement (`atol=2e-4, rtol=1e-4`), and writes `$OUT/replay/parity.json` alongside the logs. Review the output before replacing any checked-in evidence. Omit `--port` to re-verify saved CSV logs offline. Acceptance gates are documented in [results/robustness/PROTOCOL.md](../results/robustness/PROTOCOL.md).
+
+## Reading alert history
+
+Releases through v1.0.2 predate the journal. To use it, review the source partition table against the board layout and back up any existing data at the intended address first. The application and NVS offsets in this repository stay unchanged. An application-only update cannot add a partition. Do not use a merged factory image over data you need to keep.
+
+Close other programs using the serial port. The reader sends only status and record queries at 115200 baud. It does not request a mode change, a calibration or an erase. Some USB serial boards reset when the port opens. A reset during a live episode can leave it incomplete.
+
+```sh
+python tools/read_alerts.py --port "$PORT" --status
+python tools/read_alerts.py --port "$PORT" --limit 20
+python tools/read_alerts.py --port "$PORT" --all > "$OUT/alerts.jsonl"
+```
+
+Export runs newest first, up to one full rotation from the newest ID seen at the start. Monitoring continues during export. For gaps, device errors or lost observations, inspect `--status` again. Treat the export as private operational data.

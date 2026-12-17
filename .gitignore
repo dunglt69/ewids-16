@@ -62,3 +62,7 @@ Thumbs.db
 .idea/
 *.swp
 *.bak
+
+# Private on-board journal exports
+alerts.jsonl
+alerts-*.jsonl

@@ -107,9 +107,32 @@ The OLED sleeps automatically after 8 s of idle operation. Active alerts, calibr
 
 Die temperature comes from the internal ESP32-S3 sensor via the ESP-IDF driver, which converts raw codes to whole degrees and subtracts a chip-specific eFuse offset; the OLED displays rounded whole degrees while UART preserves the calibrated fractional reading. Alert tone patterns drive GPIO4 (active-low PNP buzzer), and the status RGB LED uses GPIO48.
 
-UART operates at 115200 baud with newline-terminated commands: `STATUS`, `HELP`, `MODE:LIVE`, `MODE:REPLAY`, `RRESET`, `RWIN,<id>,<f0>,...,<f15>`, `RCAL[:N]`, `CAL[:N]`, `HOP:0|1`, `CH:<1..13>`, `DWELL:<1..40>`, `OLED:ON|SLEEP|WAKE`, `TELEM:0|1`, `SIREN:<1..3>`, `MUTE`, `BUZZ:TEST`, and `NVS:ERASE`. Sending `MODE:REPLAY` or `RCAL[:N]` enters deterministic feature replay; after 30 s without replay input, firmware returns to `LIVE` capture.
+UART operates at 115200 baud with newline-terminated commands: `STATUS`, `HELP`, `MODE:LIVE`, `MODE:REPLAY`, `RRESET`, `RWIN,<id>,<f0>,...,<f15>`, `RCAL[:N]`, `CAL[:N]`, `HOP:0|1`, `CH:<1..13>`, `DWELL:<1..40>`, `OLED:ON|SLEEP|WAKE`, `TELEM:0|1`, `SIREN:<1..3>`, `MUTE`, `BUZZ:TEST`, `LOG:STATUS`, `LOG:READ`, `LOG:READ:<id>`, and `NVS:ERASE`. Sending `MODE:REPLAY` or `RCAL[:N]` enters deterministic feature replay; after 30 s without replay input, firmware returns to `LIVE` capture.
 
-Each `@EWIDS_TELEM:` JSON line emits window start time, channel, frame counts, score, threshold, alert state, calibration state, `unclean` bitmask, per-core CPU load, RAM usage, task stack high-water marks, die temperature, raw features, and compute timers. In telemetry, `dsp_us` covers feature extraction and state updates, `gate_us` times the calibration-gate evaluation, `infer_us` times any separate final scoring pass (zero when the gate pass already uses the active normalization and is reused), and `win_us` is their sum. These timers measure compute stages on Core 1 and exclude RF arrival, UART TX, and OLED scheduling. All event history lives only on a host capturing UART; the board stores no event log in flash.
+Each `@EWIDS_TELEM:` JSON line emits window start time, channel, frame counts, score, threshold, alert state, calibration state, `unclean` bitmask, per-core CPU load, RAM usage, task stack high-water marks, die temperature, raw features, and compute timers. In telemetry, `dsp_us` covers feature extraction and state updates, `gate_us` times the calibration-gate evaluation, `infer_us` times any separate final scoring pass (zero when the gate pass already uses the active normalization and is reused), and `win_us` is their sum. These timers measure compute stages on Core 1 and exclude RF arrival, UART TX, and OLED scheduling. A host can capture a detailed telemetry trace. The separate on-board journal stores only summaries of confirmed live alerts.
+
+### Local alert journal
+
+Only the live monitor submits confirmed events after warm-up and debounce. The alert tag describes an observed pattern. It does not establish an attacker's identity or prove an attack. UART replay and the isolated synthetic benchmark do not add episodes. Requesting a new local calibration or entering replay closes the current episode.
+
+The monitor submits window summaries to a 16-entry queue without waiting. A separate worker owns the Flash partition. It records the first confirmed window immediately. Until the quiet gap reaches 10 s, another confirmed window extends the episode, even across channel changes. A positive gap creates a new burst. The episode counts activity across the sensor, so unrelated alerts close in time can share one record. The channel and tag masks preserve the set observed, without mapping individual tags to channels. A later alert starts a new episode if the gap since the previous window's end is at least 10 s.
+
+| Part | Stored fields | Recovery |
+| --- | --- | --- |
+| First 32 B | Sequence ID, boot nonce, first start in ms, first channel, pattern, score, format and CRC-32 | A torn or corrupt header is ignored |
+| Last 32 B | Last exclusive end in ms, hits, bursts, peak score, channel and pattern masks, dropped count and chained CRC-32 | A valid start with no valid end remains incomplete after restart |
+
+The queue can drop observations if it fills. Each lost observation can affect the number of hits or bursts. The journal writes each half once, with no periodic writes during a sustained episode. While an episode is open, its summary exists in RAM. Loss of power can therefore discard the summary. CRC detects accidental corruption. The records are plaintext, with no cryptographic authentication. Boot IDs separate sessions and uptime cannot establish a calendar date.
+
+The configured 4 MiB layout leaves 2,112 KiB after the factory application slot. A 1,792 KiB partition at `0x1f0000` uses 448 of the 528 free erase sectors (84.85%). This reserves 320 KiB at the end of the configured address range. Capacity is computed from partition size divided by 64 B. At wrap, the worker erases the oldest sector of 64 slots, leaving 28,609 to 28,672 records after each successful append in a fully populated journal without damaged records. It never erases NVS. At boot the scanner checks headers without erasing anything. A missing, read-only or encrypted journal disables the worker. An I/O error stops new writes until reinitialization. Flash operations can still stall execution on the chip. Their impact on received traffic requires board measurements.
+
+| UART query | Response |
+| --- | --- |
+| `LOG:STATUS` | `writable`, `slots`, `newest`, `open`, `dropped`, `errors`, `quiet_ms`. The newest ID is a sequence number and may exceed the slot count. |
+| `LOG:READ` | Latest record with state `open`, `closed` or `incomplete`, or `LOG_MISSING`. |
+| `LOG:READ:<id>` | Request one positive decimal ID. Erased or corrupt records return `LOG_MISSING`. Check status for I/O errors. |
+
+Mask bit 0 denotes channel 1. Pattern bits 0–5 denote L2 anomaly, deauthentication, disassociation, reassociation, rogue AP and evil twin. `NVS:ERASE` clears calibration and rejection diagnostics only. The CLI provides read-only access to alert records.
 
 ## 6. Offline RX trace scoring
 

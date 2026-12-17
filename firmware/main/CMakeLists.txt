@@ -4,6 +4,9 @@ idf_component_register(
         "wifi_sniffer.c"
         "oled_ui.c"
         "alert_io.c"
+        "alert_log.c"
+        "alert_partition.c"
+        "alert_store.c"
         "nvs_store.c"
         "serial_cli.c"
     INCLUDE_DIRS
@@ -14,6 +17,8 @@ idf_component_register(
         esp_event
         esp_netif
         nvs_flash
+        esp_partition
+        esp_hw_support
         esp_timer
         esp_driver_gpio
         esp_driver_i2c

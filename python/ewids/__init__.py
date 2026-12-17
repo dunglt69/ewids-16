@@ -25,4 +25,4 @@ __all__ = [
     "causal_spike_filter",
     "sym_log1p",
 ]
-__version__ = "1.0.2"
+__version__ = "1.0.3"

@@ -25,8 +25,8 @@ In the separate nine-kernel sweep ([board-scores105.csv](../results/device/board
 
 Memory headroom confirms that compressing 4,548 bytes of read-only weights brings no system benefit on ESP32-S3-DevKitC-1U (N16R8):
 
-- The current application binary occupies **809,056 B** (790.09 KiB). It uses 41.15% of the 1,920 KiB factory partition and leaves 1,129.9 KiB free.
-- Static DIRAM is **243,383 / 341,760 B** (71.21%, leaving 98,377 B before dynamic allocation). The earlier synthetic workload run recorded a minimum free internal heap of 130.4 KiB. [Build](../results/fp32/verification.json) and [workload](../results/fp32/raw_matrix.csv).
+- The application used for the kernel comparison occupies **809,056 B** (790.09 KiB). It uses 41.15% of the 1,920 KiB factory partition and leaves 1,129.9 KiB free.
+- Static DIRAM in that build was **243,383 / 341,760 B** (71.21%, leaving 98,377 B before dynamic allocation). The earlier synthetic workload run recorded a minimum free internal heap of 130.4 KiB. [Build](../results/fp32/verification.json) and [workload](../results/fp32/raw_matrix.csv).
 - All 4,548 bytes of FP32 parameters occupy **0.23%** of the app partition. Switching to QAT INT16 saves 2,048 bytes (**0.10%** of the app slot), and INT8 saves 2,924 bytes (**0.15%**), at a latency penalty of +48% to +62%.
 
 ## 2. Empirical quantization fidelity and detection accuracy
@@ -65,3 +65,11 @@ For offline quantization studies and portable serialization, `python/ewids/expor
 | 2,516 | 4 | CRC-32 over the preceding 2,516 bytes (`0x8A820E0B` for seed-42 export) |
 
 The 2,400-byte runtime NVS calibration record (`profile_fp32`) is a separate device structure described in [docs/ARCHITECTURE.md](ARCHITECTURE.md#4-local-calibration-and-nvs-storage).
+
+For the subsequent build with a Flash journal, see [resource usage and validation](BENCHMARKS.md#build-with-local-alert-history).
+
+### Ranking and operating point
+
+On the same held-out windows, the per-tensor INT8 model has the highest average precision (0.989582) and ROC-AUC (0.993720). The FP32 model reaches 0.988374 and 0.993073. These metrics summarize rankings over thresholds. Each numeric mode has its own threshold estimated from normal training data.
+
+At those thresholds the INT8 model detects 613 of 617 positive windows. FP32 and QAT INT16 detect 614. All three flag 28 of 861 normal windows. The resulting F1 scores are 0.974563 and 0.975377 respectively. One additional missed window on these traces gives little evidence of a general advantage. The FP32 kernel was also faster in the isolated device benchmark. [Numeric variants](../results/ewids_quantization_study.csv)

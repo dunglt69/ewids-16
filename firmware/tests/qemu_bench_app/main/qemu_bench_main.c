@@ -4,6 +4,7 @@
  */
 
 #include "nvs_store.h"
+#include "alert_store.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -291,6 +292,21 @@ static void run_simd_and_parity_bench(void) {
 
 
 /* Runs on the disposable QEMU flash only. */
+static bool check_alert_log(void) {
+    ewids_alert_log_t log;
+    ewids_log_record_t row;
+    /* Two opens of the same disposable flash model a restart. */
+    if (!ewids_alert_partition_init(&log, 1) || log.newest != 0) return false;
+    if (!ewids_log_step(&log, 0, 250, 1, "DEAUTH", 15, 0) ||
+        !ewids_log_step(&log, 500, 250, 6, "DISAS", 17, 0) ||
+        !ewids_log_close(&log) ||
+        !ewids_log_step(&log, 20000, 250, 1, "REASSOC", 18, 0)) return false;
+    if (!ewids_alert_partition_init(&log, 2) || log.newest != 2) return false;
+    if (ewids_log_get(&log, 1, &row) != EWIDS_LOG_COMPLETE ||
+        row.end.hits != 2 || row.end.bursts != 2 || row.end.last_ms != 750) return false;
+    return ewids_log_get(&log, 2, &row) == EWIDS_LOG_INCOMPLETE;
+}
+
 static bool check_reject_storage(void) {
     const ewids_reject_info_t sample = {
         .seen_flags = EWIDS_UNCLEAN_RSSI_JUMP | EWIDS_UNCLEAN_RISK_GATE,
@@ -444,6 +460,8 @@ static void core1_bench_task(void* arg) {
            (double)(sizeof(g_rb) + sizeof(g_ctx)) / 1024.0);
     printf("Internal SRAM Free / Min : %u bytes / %u bytes\n", (unsigned)free_sram, (unsigned)min_sram);
     printf("==================================================================================\n");
+    printf("[EWIDS-ALERT-LOG] Append, reopen and interrupted record -> %s\n",
+           check_alert_log() ? "PASS" : "FAIL");
     printf("[EWIDS-CAL-PROFILE] No valid RX, profile round-trip and gate score reuse -> %s\n",
            check_calibration_profile() ? "PASS" : "FAIL");
     printf("[EWIDS-WINDOW-SSID] Timestamp boundary and SSID lookup -> %s\n",

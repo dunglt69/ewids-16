@@ -28,6 +28,7 @@ typedef struct {
     void (*on_buzz_test)(void);
     void (*on_wake)(void);
     void (*on_status)(void);
+    void (*on_log)(uint64_t sequence, bool status);
 } ewids_cli_callbacks_t;
 
 void ewids_cli_poll(const ewids_cli_callbacks_t* cb);
