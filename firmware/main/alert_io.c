@@ -1,146 +1,126 @@
+/* Button, RGB LED, buzzer and thermometer, each on its own peripheral: GPIO, RMT, LEDC and the internal
+ * sensor. */
 #include "alert_io.h"
 #include "board_config.h"
-#include <stddef.h>
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 #include "driver/temperature_sensor.h"
+#include "esp_timer.h"
 
-static rmt_channel_handle_t        s_rmt_a           = NULL;
-static rmt_channel_handle_t        s_rmt_b           = NULL;
-static rmt_encoder_handle_t        s_enc_a           = NULL;
-static rmt_encoder_handle_t        s_enc_b           = NULL;
-static uint8_t                     s_grb[3];
-static bool                        s_buzzer_ready    = false;
-static bool                        s_buz_last_active = false;
-static uint32_t                    s_buz_last_freq   = EWIDS_BUZZER_FREQ_HIGH_HZ;
-static temperature_sensor_handle_t s_tsens           = NULL;
+typedef struct {
+    rmt_channel_handle_t channel;
+    rmt_encoder_handle_t encoder;
+} led_t;
 
-static void init_rmt_channel(int gpio_num, rmt_channel_handle_t* ch, rmt_encoder_handle_t* enc) {
-    if (gpio_num < 0) return;
-    rmt_bytes_encoder_config_t enc_cfg = {
-        .bit0  = { .level0 = 1, .duration0 = 4, .level1 = 0, .duration1 = 9 },
-        .bit1  = { .level0 = 1, .duration0 = 8, .level1 = 0, .duration1 = 5 },
-        .flags = { .msb_first = 1 }
-    };
-    rmt_tx_channel_config_t tx_cfg = {
-        .gpio_num          = gpio_num,
-        .clk_src           = RMT_CLK_SRC_DEFAULT,
-        .resolution_hz     = 10000000,
-        .mem_block_symbols = 64,
-        .trans_queue_depth = 2,
-    };
-    if (rmt_new_tx_channel(&tx_cfg, ch) == ESP_OK) {
-        if (rmt_new_bytes_encoder(&enc_cfg, enc) == ESP_OK) {
-            (void)rmt_enable(*ch);
-        }
+/* The RGB LED sits on GPIO48 or GPIO38 depending on the board revision, so both pins are driven. */
+static led_t leds[2];
+static temperature_sensor_handle_t thermometer;
+static esp_timer_handle_t siren;
+static uint32_t siren_step;
+static bool buzzer_ready, buzzer_on;
+
+#define SIREN_PERIOD_US 20000 /* the pitch changes 50 times a second */
+#define SIREN_STEPS 75U       /* 1.5 s up, 1.5 s down */
+
+/* The LED expects a train of pulses of exact length. The RMT peripheral makes them from bytes. */
+static void init_led(led_t *led, int gpio) {
+    /* WS2812 timing in 100 ns ticks: 0 is 0.4 us high, 1 is 0.8 us high. */
+    const rmt_bytes_encoder_config_t bits = {
+        .bit0 = {.level0 = 1, .duration0 = 4, .level1 = 0, .duration1 = 9},
+        .bit1 = {.level0 = 1, .duration0 = 8, .level1 = 0, .duration1 = 5},
+        .flags = {.msb_first = 1}};
+    const rmt_tx_channel_config_t config = {.gpio_num = gpio,
+                                            .clk_src = RMT_CLK_SRC_DEFAULT,
+                                            .resolution_hz = 10000000,
+                                            .mem_block_symbols = 64,
+                                            .trans_queue_depth = 2};
+    if (gpio >= 0 && rmt_new_tx_channel(&config, &led->channel) == ESP_OK &&
+        rmt_new_bytes_encoder(&bits, &led->encoder) == ESP_OK) {
+        rmt_enable(led->channel);
     }
+}
+
+/* One step of the siren. The pitch climbs from low to high and falls again. */
+static void sweep(void *unused) {
+    (void)unused;
+    siren_step = (siren_step + 1) % (2 * SIREN_STEPS);
+    const uint32_t height = siren_step < SIREN_STEPS ? siren_step : 2 * SIREN_STEPS - siren_step;
+    ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0,
+                  EWIDS_SIREN_LOW_HZ + (EWIDS_SIREN_HIGH_HZ - EWIDS_SIREN_LOW_HZ) * height / SIREN_STEPS);
+}
+
+/* The passive buzzer needs a square wave, made by the LEDC peripheral. */
+static void init_buzzer(int gpio) {
+    if (gpio < 0) {
+        return;
+    }
+    const ledc_timer_config_t timer = {.speed_mode = LEDC_LOW_SPEED_MODE,
+                                       .duty_resolution = LEDC_TIMER_10_BIT,
+                                       .timer_num = LEDC_TIMER_0,
+                                       .freq_hz = EWIDS_SIREN_LOW_HZ,
+                                       .clk_cfg = LEDC_AUTO_CLK};
+    const ledc_channel_config_t channel = {.gpio_num = gpio,
+                                           .speed_mode = LEDC_LOW_SPEED_MODE,
+                                           .channel = LEDC_CHANNEL_0,
+                                           .timer_sel = LEDC_TIMER_0,
+                                           .flags = {.output_invert = EWIDS_BUZZER_OFF_LEVEL}};
+    gpio_set_level(gpio, EWIDS_BUZZER_OFF_LEVEL); /* silent before the PWM takes over */
+    gpio_set_direction(gpio, GPIO_MODE_OUTPUT);
+    const esp_timer_create_args_t steps = {.callback = sweep, .name = "siren"};
+    buzzer_ready = ledc_timer_config(&timer) == ESP_OK && ledc_channel_config(&channel) == ESP_OK &&
+                   esp_timer_create(&steps, &siren) == ESP_OK;
 }
 
 void ewids_io_init(void) {
-    gpio_config_t btn_cfg = {
-        .pin_bit_mask = (1ULL << EWIDS_CFG_BTN_GPIO),
-        .mode         = GPIO_MODE_INPUT,
-        .pull_up_en   = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type    = GPIO_INTR_DISABLE
-    };
-    (void)gpio_config(&btn_cfg);
+    const gpio_config_t button = {.pin_bit_mask = 1ULL << CONFIG_EWIDS_BTN_GPIO,
+                                  .mode = GPIO_MODE_INPUT,
+                                  .pull_up_en = GPIO_PULLUP_ENABLE};
+    gpio_config(&button);
+    init_led(&leds[0], CONFIG_EWIDS_LED_GPIO_PRIMARY);
+    init_led(&leds[1], CONFIG_EWIDS_LED_GPIO_MIRROR);
+    init_buzzer(CONFIG_EWIDS_BUZZER_GPIO);
 
-    init_rmt_channel(EWIDS_CFG_LED_GPIO_PRIMARY, &s_rmt_a, &s_enc_a);
-    init_rmt_channel(EWIDS_CFG_LED_GPIO_MIRROR,  &s_rmt_b, &s_enc_b);
-
-    if (EWIDS_CFG_BUZZER_GPIO >= 0) {
-        gpio_config_t buz_gpio = {
-            .pin_bit_mask = (1ULL << EWIDS_CFG_BUZZER_GPIO),
-            .mode         = GPIO_MODE_OUTPUT,
-            .pull_up_en   = GPIO_PULLUP_DISABLE,
-            .pull_down_en = GPIO_PULLDOWN_DISABLE,
-            .intr_type    = GPIO_INTR_DISABLE
-        };
-        (void)gpio_config(&buz_gpio);
-        (void)gpio_set_level(EWIDS_CFG_BUZZER_GPIO, EWIDS_CFG_BUZZER_ACTIVE_LOW ? 1 : 0);
-
-        ledc_timer_config_t tmr_cfg = {
-            .speed_mode      = LEDC_LOW_SPEED_MODE,
-            .duty_resolution = LEDC_TIMER_10_BIT,
-            .timer_num       = LEDC_TIMER_0,
-            .freq_hz         = EWIDS_BUZZER_FREQ_HIGH_HZ,
-            .clk_cfg         = LEDC_AUTO_CLK,
-            .deconfigure     = false
-        };
-        if (ledc_timer_config(&tmr_cfg) == ESP_OK) {
-            ledc_channel_config_t ch_cfg = {
-                .gpio_num   = EWIDS_CFG_BUZZER_GPIO,
-                .speed_mode = LEDC_LOW_SPEED_MODE,
-                .channel    = LEDC_CHANNEL_0,
-                .intr_type  = LEDC_INTR_DISABLE,
-                .timer_sel  = LEDC_TIMER_0,
-                .duty       = 0,
-                .hpoint     = 0,
-                .sleep_mode = LEDC_SLEEP_MODE_NO_ALIVE_NO_PD,
-                .flags      = { .output_invert = EWIDS_CFG_BUZZER_ACTIVE_LOW }
-            };
-            if (ledc_channel_config(&ch_cfg) == ESP_OK) {
-                s_buzzer_ready    = true;
-                s_buz_last_active = false;
-                s_buz_last_freq   = EWIDS_BUZZER_FREQ_HIGH_HZ;
-            }
-        }
-    }
-
-    temperature_sensor_config_t tcfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
-    if (temperature_sensor_install(&tcfg, &s_tsens) == ESP_OK &&
-        temperature_sensor_enable(s_tsens) != ESP_OK) {
-        (void)temperature_sensor_uninstall(s_tsens);
-        s_tsens = NULL;
+    const temperature_sensor_config_t range = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
+    if (temperature_sensor_install(&range, &thermometer) == ESP_OK &&
+        temperature_sensor_enable(thermometer) != ESP_OK) {
+        temperature_sensor_uninstall(thermometer);
+        thermometer = NULL;
     }
 }
 
-bool ewids_io_buzzer_ready(void) { return s_buzzer_ready; }
+int ewids_io_read_button(void) { return gpio_get_level(CONFIG_EWIDS_BTN_GPIO); }
 
-int ewids_io_read_button(void) { return gpio_get_level(EWIDS_CFG_BTN_GPIO); }
+bool ewids_io_buzzer_ready(void) { return buzzer_ready; }
 
-void ewids_io_set_buzzer(bool active, uint32_t freq_hz) {
-    if (!s_buzzer_ready) return;
-    if (active && freq_hz >= 400U && freq_hz <= 6000U) {
-        if (freq_hz != s_buz_last_freq) {
-            (void)ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, freq_hz);
-            s_buz_last_freq = freq_hz;
+/* The siren sounds from the call with true until the call with false. */
+void ewids_io_set_buzzer(bool on) {
+    if (buzzer_ready && on != buzzer_on) {
+        buzzer_on = on;
+        if (on) {
+            siren_step = 0;
+            esp_timer_start_periodic(siren, SIREN_PERIOD_US);
+        } else {
+            esp_timer_stop(siren);
         }
-        if (!s_buz_last_active) {
-            (void)ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 512U);
-            (void)ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
-            s_buz_last_active = true;
-        }
-    } else if (s_buz_last_active) {
-        (void)ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0U);
-        (void)ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
-        s_buz_last_active = false;
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, on ? 512 : 0); /* 50% of 10 bits */
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
     }
 }
 
+/* The colour bytes go out as green, red, blue. */
 void ewids_io_set_rgb(uint8_t r, uint8_t g, uint8_t b) {
-    s_grb[0] = g;
-    s_grb[1] = r;
-    s_grb[2] = b;
-    rmt_transmit_config_t tx_cfg = {
-        .loop_count = 0,
-        .flags      = { .eot_level = 0, .queue_nonblocking = 1 }
-    };
-    if (s_rmt_a && s_enc_a) {
-        if (rmt_transmit(s_rmt_a, s_enc_a, s_grb, sizeof(s_grb), &tx_cfg) == ESP_OK) {
-            (void)rmt_tx_wait_all_done(s_rmt_a, 5);
-        }
-    }
-    if (s_rmt_b && s_enc_b) {
-        if (rmt_transmit(s_rmt_b, s_enc_b, s_grb, sizeof(s_grb), &tx_cfg) == ESP_OK) {
-            (void)rmt_tx_wait_all_done(s_rmt_b, 5);
+    const uint8_t grb[3] = {g, r, b};
+    const rmt_transmit_config_t once = {.flags = {.queue_nonblocking = 1}};
+    for (int i = 0; i < 2; ++i) {
+        if (leds[i].encoder &&
+            rmt_transmit(leds[i].channel, leds[i].encoder, grb, sizeof(grb), &once) == ESP_OK) {
+            rmt_tx_wait_all_done(leds[i].channel, 5);
         }
     }
 }
 
-bool ewids_io_read_die_temp_c(float* out) {
-    return s_tsens && out && temperature_sensor_get_celsius(s_tsens, out) == ESP_OK;
+bool ewids_io_read_die_temp_c(float *out) {
+    return thermometer && temperature_sensor_get_celsius(thermometer, out) == ESP_OK;
 }

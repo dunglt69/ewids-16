@@ -1,4 +1,4 @@
-"""Read confirmed live alerts over UART without changing the operating mode."""
+"""Print the stored alarms of a board, newest first, one JSON object per line. Changes nothing on the board."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ PREFIX = b"@EWIDS_EVT:"
 
 
 def request(port: serial.Serial, command: str, timeout: float = 4.0) -> dict[str, Any]:
+    """Send one command and wait for its answer."""
     port.write((command + "\n").encode("ascii"))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -20,7 +21,7 @@ def request(port: serial.Serial, command: str, timeout: float = 4.0) -> dict[str
         if not line.startswith(PREFIX):
             continue
         try:
-            event = json.loads(line[len(PREFIX):])
+            event = json.loads(line[len(PREFIX) :])
         except (UnicodeError, ValueError):
             continue
         if not isinstance(event, dict):
@@ -31,14 +32,22 @@ def request(port: serial.Serial, command: str, timeout: float = 4.0) -> dict[str
         if command == "LOG:STATUS":
             if name == "LOG_STATUS":
                 return event
-        elif name == "LOG_MISSING" or (name == "LOG_RECORD" and event.get("id") == int(command.split(":")[-1])):
+        elif name == "LOG_MISSING" or (
+            name == "LOG_RECORD" and event.get("id") == int(command.split(":")[-1])
+        ):
             return event
     raise TimeoutError(f"No response to {command}. Check the port and firmware support for LOG:STATUS.")
 
 
 def records(port: serial.Serial, status: dict[str, Any], limit: int | None) -> Iterator[dict[str, Any]]:
+    """Stored alarms, newest first."""
     newest, slots = status.get("newest"), status.get("slots")
-    if type(newest) is not int or not 0 <= newest < 2**64 or type(slots) is not int or not 0 < slots < 2**32:
+    if (
+        type(newest) is not int
+        or not 0 <= newest < 2**64
+        or type(slots) is not int
+        or not 0 < slots < 2**32
+    ):
         raise ValueError("Invalid journal bounds")
     count = 0
     for sequence in range(newest, max(0, newest - slots), -1):

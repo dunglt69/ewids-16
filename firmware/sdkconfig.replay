@@ -1,0 +1,7 @@
+# Measurement build: idf.py -B build/replay -D SDKCONFIG=build/replay/sdkconfig \
+#   -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.replay" build
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.replay.csv"
+CONFIG_EWIDS_REPLAY=y
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600

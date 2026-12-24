@@ -1,0 +1,20 @@
+case,action,expected,observed,passed
+status,STATUS,Display and buzzer drivers ready,11,True
+device,DEVICE,"Chip, clock, memory, load and firmware","240 MHz, 215424 bytes of RAM free",True
+learn,LEARN:1,"A model from 120 to 240 windows, stored in flash","@LEARNED,1,202,85552,4.647693,1,202,202,1",True
+monitor,STATUS,State is monitoring,monitoring,True
+telemetry,TELEM:1 for 5 s,"About four lines per second, 16 features, one channel","18 lines, channels ['11']",True
+telemetry off,TELEM:0,No more lines,0 lines,True
+tasks,TASKS,At least 1 KB of stack left in the monitoring task,5116 bytes,True
+sleep,Wait 11 s,The display is off,display on: 0,True
+wake,Press BOOT shortly,"The display is on, monitoring continues",display on: 1,True
+long line,"Send 5,000 characters","Ignored, the console still answers",monitoring,True
+wrong commands,Send 9 wrong commands,Nothing changes,monitoring,True
+scan,SCAN,"Lists the networks, monitoring goes on",9 networks,True
+mute,"MUTE:1, MUTE:0",The sound is switched off and on,"muted: 1, then 0",True
+unknown network,PROTECT: with a wrong name,"Reported, monitoring goes on",monitoring,True
+alert log,LOG:STATUS,"28,672 slots, writable, no errors",28672 slots,True
+restart,Restart the board,"Same model, monitoring at once",threshold 4.647693,True
+log kept,Read the same alert again,Identical after the restart,alert 14,True
+long press,Hold BOOT for 3 s,Learning starts,learning,True
+learning cut off,Restart while learning,The previous model is kept,monitoring,True

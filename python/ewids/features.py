@@ -1,837 +1,464 @@
-"""IEEE 802.11 passive packet-window DSP and protocol feature extractor.
+"""Turn Wi-Fi frames into 16 numbers per window of 250 ms.
 
-Extracts non-overlapping 250 ms windows across the five IEEE 802.11 Layer-2
-attack scenarios (Deauth, Disas, (Re)Assoc, Rogue_AP, Evil_Twin). Supports both
-raw TShark CSV windowing and read-only loading of pre-windowed Parquet splits.
+Three steps:
+
+1. `frames_from_csv` reads AWID3 and keeps only what an ESP32-S3 could have received.
+2. `Extractor.window` adds up the frames of one window (`SUMS`). It needs no learned values.
+3. `features` turns these sums into the 16 features. It uses `Usual`, the learned habits of the network, to steady
+   the ratios of windows that hold only a few frames.
+
+This module is the reference for `firmware/components/ewids_core`. Both sides use the same 48-byte frame record,
+count time in whole microseconds, identify addresses by the same 32-bit hash and keep tables of the same size, so
+`tools/verify_features.py` can compare them window by window.
 """
 
 from __future__ import annotations
 
-import argparse
-import re
-from collections.abc import Sequence
-from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
-WINDOW_SEC: float = 0.250
+WINDOW_US = 250_000
+WINDOW_SEC = WINDOW_US / 1e6
+BIN_US = 10_000  # frames are counted in steps of 10 ms for the signal processing
+BINS = WINDOW_US // BIN_US
+RING = 64  # the last 640 ms, one block of the Fourier and Haar transforms
+KINDS = 48  # management, control and data frames with 16 subtypes each
+# Beacons and the frames that start or end a connection: association and reassociation with their answers,
+# disassociation, authentication, deauthentication. The attacks need them, the everyday use of a network hardly does.
+CONNECTION = (0x00, 0x01, 0x02, 0x03, 0x08, 0x0A, 0x0B, 0x0C)
+NO_CONTENT = 0x04  # this bit of the subtype marks a data frame without content (Null frame)
 
-AWID3_SCENARIOS: tuple[str, ...] = (
-    "Deauth",
-    "Disas",
-    "(Re)Assoc",
-    "Rogue_AP",
-    "Evil_Twin",
-)
+AWID3_SCENARIOS = ("Deauth", "Disas", "(Re)Assoc", "Rogue_AP", "Evil_Twin")
 
-FEATURE_POOL_32: tuple[str, ...] = (
-    "deauth_disas_rate",
-    "seq_gap_ratio",
-    "rssi_dual_iir_res",
-    "beacon_tsf_jitter",
-    "beacon_fft_comb_ratio",
-    "mgmt_subtype_entropy",
-    "fcs_error_ratio",
-    "phy_channel_load",
-    "nav_airtime_ratio",
-    "retry_pwrmgt_score",
-    "data_iat_cv",
-    "ctrl_to_data_ratio",
-    "eapol_frame_rate",
-    "rf_airtime_util",
-    "ie_rsn_mismatch",
-    "unprot_bcast_score",
-    "eapol_handshake_asym",
-    "kalman_rssi_nis",
-    "tsf_clock_skew",
-    "psd_spectral_entropy",
-    "haar_dwt_burst_ratio",
-    "subtype_js_divergence",
-    "cck_lowrate_ratio",
-    "mpdu_len_deviation",
-    "mac_ssid_cardinality",
-    "psd_spectral_flatness",
-    "iat_fano_factor",
-    "ds_direction_asym",
-    "frag_moredata_ratio",
-    "ewma_rate_burst",
-    "mgmt_rssi_spread",
-    "unprot_deauth_score",
-)
-
-# 16 orthogonal features across 4 physical/protocol planes (2 x 128-bit S16 SIMD registers)
-EWIDS_16_FEATURES: list[str] = [
-    # Plane 1: Management & Broadcast Frame Dynamics
+EWIDS_16_FEATURES = [
+    # Management frames
     "deauth_disas_rate",
     "mgmt_subtype_entropy",
     "subtype_js_divergence",
     "unprot_bcast_score",
-    # Plane 2: Per-BSSID Sequence, RSN/IE & TSF Clock Integrity
+    # Integrity of the access points
     "seq_gap_ratio",
     "ie_rsn_mismatch",
     "tsf_clock_skew",
     "mac_ssid_cardinality",
-    # Plane 3: Time-Frequency DSP (Median-IIR, 64-pt Hann-FFT, Haar DWT, PSD)
+    # Signal processing
     "rssi_dual_iir_res",
     "beacon_fft_comb_ratio",
     "haar_dwt_burst_ratio",
     "psd_spectral_flatness",
-    # Plane 4: PHY Airtime, CSMA/CA NAV & 802.11i EAPOL Handshake Symmetry
+    # Medium use and handshake
     "nav_airtime_ratio",
     "rf_airtime_util",
-    "retry_pwrmgt_score",
+    "mgmt_retry_ratio",
     "eapol_handshake_asym",
 ]
 
-METADATA_HEAD_COLS: tuple[str, ...] = (
-    "win_id",
-    "rel_time_s",
-    "n_pkts",
-    "is_attack",
-    "attack_pkt_frac",
-    "Label",
+# One received frame as the firmware stores it (`ewids_frame_t`). Zero hashes mean "absent".
+FRAME = np.dtype(
+    [
+        ("t_us", "<u8"),
+        ("tsf_us", "<u8"),
+        ("mac_us", "<u4"),
+        ("ta", "<u4"),
+        ("bssid", "<u4"),
+        ("ssid", "<u4"),
+        ("len", "<u2"),
+        ("rate", "<u2"),  # 100 kbit/s
+        ("nav", "<u2"),
+        ("ie_len", "<u2"),
+        ("seq", "<i2"),  # -1 when the frame has none
+        ("rssi", "i1"),
+        ("kind", "u1"),  # type << 4 | subtype
+        ("flags", "u1"),
+        ("eapol", "u1"),  # 0 none, 1 to 4 handshake message, 5 other
+        ("channel", "u1"),  # on which it was received
+        ("home", "u1"),  # channel that a beacon announces, unused here
+    ]
+)
+# No feature uses POWER_SAVE. It stays in the record, so that old recordings keep their meaning.
+RETRY, POWER_SAVE, PROTECTED, BROADCAST, PMF, ELEMENTS = (1 << i for i in range(6))
+
+# What one window contributes before anything is known about the network (`ewids_sums_t`).
+SUMS = np.dtype(
+    [
+        ("kinds", "<u2", KINDS),  # frames of every type and subtype
+        ("data", "<u2"),  # data frames with content, without handshake messages
+        ("open", "<u2"),  # of these, not encrypted
+        ("checked", "<u2"),  # sequence numbers that could be compared with the one before
+        ("gaps", "<u2"),  # of these, jumps
+        ("retries", "<u2"),  # beacons and connection frames that were sent again
+        ("farewell_all", "<u2"),  # deauthentication or disassociation sent to everybody
+        ("message1", "<u2"),  # first message of the handshake, from the access point
+        ("message2", "<u2"),  # second message, the answer of the station
+        ("beacons", "<f4"),  # beacons and probe responses in the last 640 ms
+        ("packets", "<f4"),  # all frames in the last 640 ms
+        ("stranger", "<f4"),  # F6
+        ("clock", "<f4"),  # F7
+        ("addresses", "<f4"),  # F8
+        ("level", "<f4"),  # F9
+        ("comb", "<f4"),  # F10 before it is steadied
+        ("haar", "<f4"),  # F11 before it is steadied
+        ("flatness", "<f4"),  # F12 before it is steadied
+        ("nav", "<f4"),  # F13
+        ("airtime", "<f4"),  # F14
+    ]
 )
 
-RAW_CSV_COLUMNS: list[str] = [
+RAW_CSV_COLUMNS = [
     "frame.len",
-    "frame.time_delta",
-    "frame.time_epoch",
-    "radiotap.channel.flags.cck",
-    "radiotap.datarate",
-    "radiotap.dbm_antsignal",
+    "frame.time_relative",
     "radiotap.length",
-    "wlan.duration",
     "wlan.bssid",
-    "wlan.country_info.code",
-    "wlan.fc.ds",
-    "wlan.fc.frag",
-    "wlan.fc.moredata",
+    "wlan.duration",
     "wlan.fc.protected",
     "wlan.fc.pwrmgt",
-    "wlan.fc.type",
     "wlan.fc.retry",
     "wlan.fc.subtype",
-    "wlan.fcs.bad_checksum",
-    "wlan.fixed.beacon",
-    "wlan.fixed.reason_code",
+    "wlan.fc.type",
     "wlan.fixed.timestamp",
     "wlan.ra",
-    "wlan_radio.duration",
+    "wlan.rsn.capabilities.mfpc",
     "wlan.seq",
     "wlan.ssid",
     "wlan.ta",
     "wlan.tag.length",
     "wlan_radio.data_rate",
+    # `radiotap.dbm_antsignal` is unusable: 167 of the 227 files hold the sum of three antennas.
     "wlan_radio.signal_dbm",
-    "wlan.rsn.capabilities.mfpc",
     "wlan_rsna_eapol.keydes.msgnr",
     "eapol.type",
     "Label",
 ]
 
-_NUMERIC_TOKEN_RE = re.compile(r"[-+]?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)")
-_INDEXED_FEAT_RE = re.compile(r"^[A-Za-z](\d{2})_(.+)$")
-_LEGACY_FEATURE_NAMES = (
-    "deauth_disas_rate", "seq_gap_anomaly", "rssi_median_iir_res", "beacon_jit_tsf_anom",
-    "beacon_ser_fft", "mgmt_subtype_entropy", "fcs_bad_ratio", "noise_or_phy_load",
-    "nav_occupancy_ratio", "retry_pwrmgt_score", "data_rate_iat_cv", "ctrl_to_data_ratio",
-    "eapol_storm_rate", "rf_airtime_util", "ie_len_mfpc_anom", "unprot_bcast_score",
-    "eapol_m1_asymmetry", "kalman_rssi_nis", "tsf_clock_skew", "psd_spectral_entropy",
-    "haar_wavelet_burst", "js_subtype_div", "cck_lowrate_ratio", "mpdu_len_cv_dev",
-    "mac_ssid_cardinality", "psd_spectral_flatness", "iat_fano_factor", "ds_dir_asymmetry",
-    "morefrag_moredata_rat", "ewma_pkt_burstiness", "bssid_rssi_spread", "unprot_mgmt_under_pmf",
-)
-
-
-def load_window_parquet(path: Path) -> pd.DataFrame:
-    """Load a pre-windowed Parquet split read-only and standardize column names."""
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Dataset split not found: {path}. Pass --data-dir or set EWIDS_DATA_DIR."
-        )
-    df = pd.read_parquet(path).reset_index(drop=True)
-    renamed = {}
-    for column in df.columns:
-        match = _INDEXED_FEAT_RE.fullmatch(column)
-        if match is None:
-            continue
-        index = int(match[1])
-        if index >= len(FEATURE_POOL_32) or match[2] not in (FEATURE_POOL_32[index], _LEGACY_FEATURE_NAMES[index]):
-            raise ValueError(f"Unexpected indexed feature {column!r} in {path.name}")
-        renamed[column] = FEATURE_POOL_32[index]
-    if renamed:
-        if len(renamed) != len(FEATURE_POOL_32) or len(set(renamed.values())) != len(FEATURE_POOL_32):
-            raise ValueError(
-                f"Expected {len(FEATURE_POOL_32)} feature columns in {path.name}, "
-                f"found {len(set(renamed.values()))} unique indexed features"
-            )
-        df = df.rename(columns=renamed)
-    if not df.columns.is_unique:
-        raise ValueError(f"Duplicate columns after feature mapping in {path.name}")
-
-    missing = [c for c in (*METADATA_HEAD_COLS, *FEATURE_POOL_32) if c not in df.columns]
-    if missing:
-        raise ValueError(f"Missing required columns in {path.name}: {missing[:5]}")
-
-    if df.empty or not df["is_attack"].isin([0, 1]).all():
-        raise ValueError(f"Missing windows or invalid binary labels in {path.name}")
-    if not np.isfinite(df[list(FEATURE_POOL_32)].to_numpy(dtype=float)).all():
-        raise ValueError(f"Nonfinite feature in {path.name}")
-    if "Scenario" in df.columns:
-        if df["Scenario"].isna().any() or "seq_idx" not in df or df.seq_idx.isna().any():
-            raise ValueError(f"Missing trace or sequence ID in {path.name}")
-        if df.duplicated(["Scenario", "seq_idx"]).any():
-            raise ValueError(f"Duplicate trace and sequence ID in {path.name}")
-        unknown = set(df["Scenario"].unique()) - set(AWID3_SCENARIOS)
-        if unknown:
-            raise ValueError(f"Out-of-scope scenarios in {path.name}: {sorted(unknown)}")
-    return df
-
-
-def _parse_numeric_series(series: pd.Series, default: float = np.nan) -> np.ndarray:
-    if pd.api.types.is_numeric_dtype(series):
-        arr = series.to_numpy(dtype=np.float64, copy=False)
-        return arr if np.isnan(default) else np.where(np.isnan(arr), default, arr)
-
-    parsed = pd.to_numeric(series, errors="coerce")
-    unresolved = parsed.isna() & series.notna()
-    if unresolved.any():
-        repaired: list[float] = []
-        for raw_val in series[unresolved].astype(str):
-            text = raw_val.strip()
-            if not text or text in ("?", "nan", "None", "-"):
-                repaired.append(default)
-                continue
-            match = _NUMERIC_TOKEN_RE.search(text)
-            if not match:
-                repaired.append(default)
-                continue
-            token = match.group(0)
-            try:
-                val = float(int(token, 16)) if token.lower().startswith("0x") else float(token)
-                repaired.append(val)
-            except ValueError:
-                repaired.append(default)
-        parsed.loc[unresolved] = repaired
-
-    arr = parsed.to_numpy(dtype=np.float64)
-    return arr if np.isnan(default) else np.where(np.isnan(arr), default, arr)
-
-
-def _sum_ie_tag_lengths(series: pd.Series) -> np.ndarray:
-    totals = np.zeros(len(series), dtype=np.float64)
-    valid_mask = series.notna()
-    if not valid_mask.any():
-        return totals
-    indices = np.flatnonzero(valid_mask.to_numpy())
-    for idx, raw_val in zip(indices, series.iloc[indices].astype(str)):
-        text = raw_val.strip()
-        if not text or text in ("?", "nan"):
-            continue
-        totals[idx] = sum(float(part) for part in text.split("-") if part.isdigit())
-    return totals
-
-
-def _normalized_shannon_entropy(counts: np.ndarray, num_bins: int = 16) -> float:
-    total = float(counts.sum())
-    if total <= 0.0:
-        return 0.0
-    probs = counts[counts > 0] / total
-    entropy = float(-np.sum(probs * np.log2(probs)))
-    return entropy / float(np.log2(max(2, num_bins)))
-
-
-def _jensen_shannon_divergence(hist_p: np.ndarray, hist_q: np.ndarray) -> float:
-    p = np.asarray(hist_p, dtype=np.float64)
-    q = np.asarray(hist_q, dtype=np.float64)
-    sum_p, sum_q = float(p.sum()), float(q.sum())
-    if sum_p <= 0.0 or sum_q <= 0.0:
-        return 0.0
-    p = p / sum_p
-    q = q / sum_q
-    mid = 0.5 * (p + q)
-    mask_p = p > 1e-12
-    mask_q = q > 1e-12
-    kl_p = float(np.sum(p[mask_p] * np.log2(p[mask_p] / mid[mask_p])))
-    kl_q = float(np.sum(q[mask_q] * np.log2(q[mask_q] / mid[mask_q])))
-    return float(np.clip(0.5 * (kl_p + kl_q), 0.0, 1.0))
-
-
-def _haar_dwt_detail_ratio(signal_64: np.ndarray) -> float:
-    centered = signal_64.astype(np.float64) - float(np.mean(signal_64))
-    total_energy = float(np.dot(centered, centered))
-    if total_energy <= 1e-12:
-        return 0.0
-    inv_sqrt2 = 0.7071067811865475
-    approx_1 = (centered[0::2] + centered[1::2]) * inv_sqrt2
-    detail_1 = (centered[0::2] - centered[1::2]) * inv_sqrt2
-    detail_2 = (approx_1[0::2] - approx_1[1::2]) * inv_sqrt2
-    detail_energy = float(np.dot(detail_1, detail_1) + np.dot(detail_2, detail_2))
-    return float(np.clip(detail_energy / (total_energy + 1e-9), 0.0, 1.0))
-
-
-class PacketWindowExtractor:
-    """Stateful 250 ms window DSP and IEEE 802.11 header feature extractor."""
-
-    def __init__(self) -> None:
-        self.hann_64 = np.hanning(64)
-        self.beacon_ring_64 = np.zeros(64, dtype=np.float64)
-        self.packet_ring_64 = np.zeros(64, dtype=np.float64)
-
-        self.rssi_hist_3: list[float] = [-50.0, -50.0, -50.0]
-        self.iir_fast: float = -50.0
-        self.iir_slow: float = -50.0
-        self.kalman_x: float = -50.0
-        self.kalman_p: float = 4.0
-        self.kalman_q: float = 0.08
-        self.kalman_r: float = 3.2
-        self.rssi_ready: bool = False
-
-        self.last_seq_by_bssid: dict[str, int] = {}
-        self.last_tsf_by_bssid: dict[str, tuple[float, float]] = {}
-        self.last_pwr_by_ta: dict[str, int] = {}
-        self.ewma_pps_slow: float = 40.0
-
-        self.calibrated: bool = False
-        self.normal_windows_seen: int = 0
-        self.time_origin_s: float | None = None
-        self.prev_win_id: int | None = None
-        self.calib_ie_lengths: list[float] = []
-        self.calib_mpdu_lengths: list[float] = []
-        self.calib_subtype_hist = np.full(48, 0.1, dtype=np.float64)
-        self.base_ie_len: float = 95.0
-        self.base_mpdu_len: float = 450.0
-        self.base_pmf_capable: float = 1.0
-        self.known_bssids: set[str] = set()
-
-    def process_dataframe(
-        self,
-        df: pd.DataFrame,
-        calibrate_initial_clean_windows: int = 0,
-    ) -> pd.DataFrame:
-        """Convert a capture into windows. Only opt into prefix calibration for
-        an independently trusted training prefix. Labels never gate DSP state.
-        """
-        if calibrate_initial_clean_windows < 0:
-            raise ValueError("Calibration length cannot be negative")
-        if df.empty:
-            return pd.DataFrame()
-
-        t_epoch = _parse_numeric_series(df["frame.time_epoch"], np.nan)
-        valid_time = np.isfinite(t_epoch)
-        if not valid_time.all():
-            df = df.loc[valid_time].reset_index(drop=True)
-            t_epoch = t_epoch[valid_time]
-        if len(t_epoch) == 0:
-            return pd.DataFrame()
-
-        frame_len = _parse_numeric_series(df["frame.len"], 64.0)
-        rtap_len = _parse_numeric_series(df["radiotap.length"], 0.0)
-        mpdu_len = np.clip(frame_len - rtap_len, 10.0, 4096.0)
-
-        rssi = _parse_numeric_series(df["radiotap.dbm_antsignal"], np.nan)
-        if "wlan_radio.signal_dbm" in df.columns:
-            rssi_alt = _parse_numeric_series(df["wlan_radio.signal_dbm"], np.nan)
-            rssi = np.where(np.isnan(rssi), rssi_alt, rssi)
-        rssi = np.where(np.isnan(rssi), -60.0, np.clip(rssi, -105.0, -5.0))
-
-        fc_type = _parse_numeric_series(df["wlan.fc.type"], -1.0).astype(np.int32)
-        fc_sub = _parse_numeric_series(df["wlan.fc.subtype"], 0.0).astype(np.int32)
-        fc_retry = (_parse_numeric_series(df["wlan.fc.retry"], 0.0) > 0).astype(np.int32)
-        fc_pwrmgt = (_parse_numeric_series(df["wlan.fc.pwrmgt"], 0.0) > 0).astype(np.int32)
-        fc_prot = (_parse_numeric_series(df["wlan.fc.protected"], 0.0) > 0).astype(np.int32)
-        fc_frag = (_parse_numeric_series(df["wlan.fc.frag"], 0.0) > 0).astype(np.int32)
-        fc_mdata = (_parse_numeric_series(df["wlan.fc.moredata"], 0.0) > 0).astype(np.int32)
-        fc_ds = _parse_numeric_series(df["wlan.fc.ds"], -1.0).astype(np.int32)
-        bad_fcs = (_parse_numeric_series(df["wlan.fcs.bad_checksum"], 0.0) > 0).astype(np.int32)
-
-        nav_dur = np.clip(_parse_numeric_series(df["wlan.duration"], 0.0), 0.0, 32767.0)
-        seq_num = _parse_numeric_series(df["wlan.seq"], -1.0).astype(np.int32)
-
-        rate_mbps = _parse_numeric_series(df["wlan_radio.data_rate"], np.nan)
-        if "radiotap.datarate" in df.columns:
-            rate_alt = _parse_numeric_series(df["radiotap.datarate"], np.nan)
-            rate_mbps = np.where(np.isnan(rate_mbps), rate_alt, rate_mbps)
-        rate_mbps = np.where(np.isnan(rate_mbps) | (rate_mbps <= 0), 6.0, rate_mbps)
-
-        cck_flag = (_parse_numeric_series(df["radiotap.channel.flags.cck"], 0.0) > 0) | (
-            rate_mbps <= 2.5
-        )
-        air_dur_us = _parse_numeric_series(df["wlan_radio.duration"], np.nan)
-        est_air_us = 20.0 + (8.0 * mpdu_len) / np.maximum(rate_mbps, 1.0)
-        air_dur_us = np.where(np.isnan(air_dur_us) | (air_dur_us <= 0), est_air_us, air_dur_us)
-
-        tsf_us = _parse_numeric_series(df["wlan.fixed.timestamp"], np.nan)
-        beacon_tu = _parse_numeric_series(df["wlan.fixed.beacon"], np.nan)
-        reason_code = _parse_numeric_series(df["wlan.fixed.reason_code"], -1.0).astype(np.int32)
-        mfpc = _parse_numeric_series(df["wlan.rsn.capabilities.mfpc"], np.nan)
-        ie_len_sum = _sum_ie_tag_lengths(df["wlan.tag.length"])
-
-        eapol_present = df["eapol.type"].notna().to_numpy()
-        eapol_msg_nr = _parse_numeric_series(df["wlan_rsna_eapol.keydes.msgnr"], 0.0).astype(
-            np.int32
-        )
-
-        bssid_arr = df["wlan.bssid"].fillna("").astype(str).str.lower().to_numpy()
-        ta_arr = df["wlan.ta"].fillna("").astype(str).str.lower().to_numpy()
-        ra_arr = df["wlan.ra"].fillna("").astype(str).str.lower().to_numpy()
-        ssid_arr = df["wlan.ssid"].fillna("").astype(str).to_numpy()
-        labels_arr = df["Label"].fillna("Normal").astype(str).to_numpy()
-
-        if self.time_origin_s is None:
-            self.time_origin_s = float(np.min(t_epoch))
-        t0 = self.time_origin_s
-        win_ids = np.floor((t_epoch - t0) / WINDOW_SEC).astype(np.int64)
-
-        order = np.argsort(t_epoch, kind="mergesort")
-        if not np.all(order == np.arange(len(t_epoch))):
-            t_epoch = t_epoch[order]
-            win_ids = win_ids[order]
-            mpdu_len = mpdu_len[order]
-            rssi = rssi[order]
-            fc_type = fc_type[order]
-            fc_sub = fc_sub[order]
-            fc_retry = fc_retry[order]
-            fc_pwrmgt = fc_pwrmgt[order]
-            fc_prot = fc_prot[order]
-            fc_frag = fc_frag[order]
-            fc_mdata = fc_mdata[order]
-            fc_ds = fc_ds[order]
-            bad_fcs = bad_fcs[order]
-            nav_dur = nav_dur[order]
-            seq_num = seq_num[order]
-            rate_mbps = rate_mbps[order]
-            cck_flag = cck_flag[order]
-            air_dur_us = air_dur_us[order]
-            tsf_us = tsf_us[order]
-            beacon_tu = beacon_tu[order]
-            reason_code = reason_code[order]
-            mfpc = mfpc[order]
-            ie_len_sum = ie_len_sum[order]
-            eapol_present = eapol_present[order]
-            eapol_msg_nr = eapol_msg_nr[order]
-            bssid_arr = bssid_arr[order]
-            ta_arr = ta_arr[order]
-            ra_arr = ra_arr[order]
-            ssid_arr = ssid_arr[order]
-            labels_arr = labels_arr[order]
-
-        unique_wins, starts = np.unique(win_ids, return_index=True)
-        ends = np.append(starts[1:], len(win_ids))
-
-        rows: list[list[object]] = []
-        if self.prev_win_id is None:
-            self.prev_win_id = int(unique_wins[0]) - 1
-
-        for raw_win_id, s_idx, e_idx in zip(unique_wins, starts, ends):
-            w_id = int(raw_win_id)
-            gap_wins = max(0, w_id - self.prev_win_id - 1)
-            if gap_wins > 0:
-                shift = min(64, gap_wins * 25)
-                self.beacon_ring_64 = np.roll(self.beacon_ring_64, -shift)
-                self.beacon_ring_64[-shift:] = 0.0
-                self.packet_ring_64 = np.roll(self.packet_ring_64, -shift)
-                self.packet_ring_64[-shift:] = 0.0
-            self.prev_win_id = w_id
-
-            n_pkts = int(e_idx - s_idx)
-            if n_pkts <= 0:
-                continue
-
-            w_t = t_epoch[s_idx:e_idx]
-            w_win_start = t0 + w_id * WINDOW_SEC
-            w_type = fc_type[s_idx:e_idx]
-            w_sub = fc_sub[s_idx:e_idx]
-            w_rssi = rssi[s_idx:e_idx]
-            w_mpdu = mpdu_len[s_idx:e_idx]
-            w_prot = fc_prot[s_idx:e_idx]
-            w_bssid = bssid_arr[s_idx:e_idx]
-            w_ta = ta_arr[s_idx:e_idx]
-            w_ra = ra_arr[s_idx:e_idx]
-            w_ssid = ssid_arr[s_idx:e_idx]
-            w_lbl = labels_arr[s_idx:e_idx]
-
-            sub_bins = np.clip(((w_t - w_win_start) * 100.0).astype(np.int32), 0, 24)
-            pkt_25 = np.bincount(sub_bins, minlength=25).astype(np.float64)
-            is_bcn_or_probe = (w_type == 0) & ((w_sub == 8) | (w_sub == 5))
-            bcn_25 = np.bincount(sub_bins[is_bcn_or_probe], minlength=25).astype(np.float64)
-
-            self.beacon_ring_64 = np.roll(self.beacon_ring_64, -25)
-            self.beacon_ring_64[-25:] = bcn_25
-            self.packet_ring_64 = np.roll(self.packet_ring_64, -25)
-            self.packet_ring_64[-25:] = pkt_25
-
-            is_mgmt = w_type == 0
-            is_ctrl = w_type == 1
-            is_data = w_type == 2
-            is_deauth_disas = is_mgmt & ((w_sub == 12) | (w_sub == 10))
-            n_dd = int(np.sum(is_deauth_disas))
-            deauth_disas_rate = n_dd / WINDOW_SEC
-
-            w_eap = eapol_present[s_idx:e_idx]
-            n_eap = int(np.sum(w_eap))
-            eapol_frame_rate = n_eap / WINDOW_SEC
-
-            w_msgnr = eapol_msg_nr[s_idx:e_idx]
-            n_m1 = int(np.sum(w_eap & (w_msgnr == 1)))
-            n_m2 = int(np.sum(w_eap & (w_msgnr == 2)))
-            n_assoc_req = int(np.sum(is_mgmt & ((w_sub == 0) | (w_sub == 2))))
-            eapol_handshake_asym = float((n_assoc_req + n_m1) / (n_m2 + 1.0))
-
-            if n_dd > 0:
-                bcast_dd = float(np.sum(w_ra[is_deauth_disas] == "ff:ff:ff:ff:ff:ff") / n_dd)
-                unprot_dd = float(np.sum(w_prot[is_deauth_disas] == 0) / n_dd)
-                rc_vals = reason_code[s_idx:e_idx][is_deauth_disas]
-                rc_valid = rc_vals[rc_vals >= 0]
-                rc_conc = (
-                    float(np.max(np.bincount(rc_valid)) / len(rc_valid))
-                    if len(rc_valid) > 0
-                    else 1.0
-                )
-            else:
-                bcast_dd = 0.0
-                unprot_dd = 0.0
-                rc_conc = 0.0
-
-            non_eap_data = is_data & (~w_eap)
-            n_ned = int(np.sum(non_eap_data))
-            unprot_data_ratio = (
-                float(np.sum(w_prot[non_eap_data] == 0) / n_ned) if n_ned > 0 else 0.0
-            )
-            unprot_bcast_score = float(unprot_data_ratio + bcast_dd)
-            unprot_deauth_score = float(
-                unprot_dd * self.base_pmf_capable + 0.5 * rc_conc * (1.0 if n_dd > 0 else 0.0)
-            )
-
-            w_seq = seq_num[s_idx:e_idx]
-            seq_jumps = 0
-            seq_checked = 0
-            max_rssi_res = 0.0
-            max_kalman_nis = 0.0
-
-            mgmt_or_seq_idx = np.flatnonzero(is_mgmt | (w_seq >= 0))
-            stride = max(1, len(mgmt_or_seq_idx) // 96)
-            for k in mgmt_or_seq_idx[::stride]:
-                b_id = w_bssid[k]
-                sn = int(w_seq[k])
-                if b_id and sn >= 0 and w_type[k] == 0 and w_sub[k] != 4:
-                    prev_sn = self.last_seq_by_bssid.get(b_id, -1)
-                    if prev_sn >= 0:
-                        dsn = (sn - prev_sn) & 0x0FFF
-                        seq_checked += 1
-                        if dsn == 0 or (8 < dsn < 4090):
-                            seq_jumps += 1
-                    self.last_seq_by_bssid[b_id] = sn
-
-                if w_type[k] == 0:
-                    rv = float(w_rssi[k])
-                    if not self.rssi_ready:
-                        self.rssi_hist_3 = [rv, rv, rv]
-                        self.iir_fast = rv
-                        self.iir_slow = rv
-                        self.kalman_x = rv
-                        self.rssi_ready = True
-                    self.rssi_hist_3.pop(0)
-                    self.rssi_hist_3.append(rv)
-                    med_r = float(np.median(self.rssi_hist_3))
-                    res_inst = abs(rv - self.iir_slow)
-                    self.iir_fast = 0.20 * med_r + 0.80 * self.iir_fast
-                    self.iir_slow = 0.02 * med_r + 0.98 * self.iir_slow
-                    res_dual = max(res_inst, abs(self.iir_fast - self.iir_slow))
-                    max_rssi_res = max(max_rssi_res, res_dual)
-
-                    p_pred = self.kalman_p + self.kalman_q
-                    nu_inn = rv - self.kalman_x
-                    s_inn = p_pred + self.kalman_r
-                    nis = (nu_inn * nu_inn) / max(s_inn, 1e-6)
-                    max_kalman_nis = max(max_kalman_nis, nis)
-                    k_gain = p_pred / s_inn
-                    self.kalman_x += k_gain * float(np.clip(nu_inn, -4.0, 4.0))
-                    self.kalman_p = (1.0 - k_gain) * p_pred
-
-            seq_gap_ratio = float(seq_jumps / max(1, seq_checked))
-            rssi_dual_iir_res = float(max_rssi_res)
-            kalman_rssi_nis = float(np.log1p(max_kalman_nis))
-
-            mgmt_rssi = w_rssi[is_mgmt]
-            mgmt_rssi_spread = (
-                float(np.percentile(mgmt_rssi, 95) - np.percentile(mgmt_rssi, 5))
-                if len(mgmt_rssi) >= 3
-                else 0.0
-            )
-
-            beacon_mask = is_mgmt & (w_sub == 8)
-            tsf_clock_skew = 0.0
-            beacon_tsf_jitter = 0.0
-            ie_rsn_mismatch = 0.0
-            if np.any(beacon_mask):
-                b_idxs = np.flatnonzero(beacon_mask)
-                w_tsf = tsf_us[s_idx:e_idx]
-                w_bint = beacon_tu[s_idx:e_idx]
-                w_mfpc = mfpc[s_idx:e_idx]
-                w_tagl = ie_len_sum[s_idx:e_idx]
-
-                for bi in b_idxs:
-                    b_mac = w_bssid[bi]
-                    tsf_val = w_tsf[bi]
-                    rx_val = w_t[bi]
-                    if b_mac and not np.isnan(tsf_val):
-                        if b_mac in self.last_tsf_by_bssid:
-                            prev_rx, prev_tsf = self.last_tsf_by_bssid[b_mac]
-                            dt_rx_us = (rx_val - prev_rx) * 1_000_000.0
-                            dt_tsf_us = tsf_val - prev_tsf
-                            if dt_tsf_us < -500.0:
-                                tsf_clock_skew = max(
-                                    tsf_clock_skew, float(np.log10(1.0 + abs(dt_tsf_us)))
-                                )
-                                beacon_tsf_jitter = max(
-                                    beacon_tsf_jitter, float(np.log10(1.0 + abs(dt_tsf_us)))
-                                )
-                            elif dt_rx_us > 1000.0:
-                                skew_us = abs(dt_tsf_us - dt_rx_us)
-                                tsf_clock_skew = max(
-                                    tsf_clock_skew, float(np.log10(1.0 + skew_us / 100.0))
-                                )
-                        self.last_tsf_by_bssid[b_mac] = (rx_val, tsf_val)
-
-                    if not np.isnan(w_bint[bi]):
-                        beacon_tsf_jitter = max(
-                            beacon_tsf_jitter, abs(float(w_bint[bi]) - 100.0) / 25.0
-                        )
-
-                    tag_len = float(w_tagl[bi])
-                    if tag_len > 0.0:
-                        ie_dev = abs(tag_len - self.base_ie_len) / max(self.base_ie_len, 20.0)
-                        ie_rsn_mismatch = max(ie_rsn_mismatch, ie_dev)
-                    mf_val = w_mfpc[bi]
-                    if self.base_pmf_capable > 0.5 and (np.isnan(mf_val) or mf_val < 0.5):
-                        ie_rsn_mismatch += 1.0
-
-                if len(b_idxs) >= 3:
-                    b_iats = np.diff(w_t[b_idxs])
-                    beacon_tsf_jitter += float(np.std(b_iats) / 0.1024)
-
-            bcn_ac = (self.beacon_ring_64 - np.mean(self.beacon_ring_64)) * self.hann_64
-            fft_bcn = np.fft.rfft(bcn_ac)
-            psd_bcn = (fft_bcn.real**2 + fft_bcn.imag**2)[1:]
-            psd_sum = float(np.sum(psd_bcn))
-            if psd_sum > 1e-9:
-                comb_energy = float(
-                    psd_bcn[5] + psd_bcn[6] + psd_bcn[11] + psd_bcn[12] + psd_bcn[18] + psd_bcn[19]
-                )
-                beacon_fft_comb_ratio = comb_energy / psd_sum
-            else:
-                beacon_fft_comb_ratio = 0.0
-
-            pkt_ac = (self.packet_ring_64 - np.mean(self.packet_ring_64)) * self.hann_64
-            fft_pkt = np.fft.rfft(pkt_ac)
-            psd_pkt = (fft_pkt.real**2 + fft_pkt.imag**2)[1:] + 1e-12
-            p_psd = psd_pkt / np.sum(psd_pkt)
-            psd_spectral_entropy = float(-np.sum(p_psd * np.log2(p_psd)) / np.log2(len(psd_pkt)))
-            gm_psd = float(np.exp(np.mean(np.log(psd_pkt))))
-            am_psd = float(np.mean(psd_pkt))
-            psd_spectral_flatness = float(np.clip(gm_psd / max(am_psd, 1e-12), 0.0, 1.0))
-            haar_dwt_burst_ratio = _haar_dwt_detail_ratio(self.packet_ring_64)
-
-            mgmt_subs = np.clip(w_sub[is_mgmt], 0, 15)
-            mgmt_counts = np.bincount(mgmt_subs, minlength=16) if len(mgmt_subs) > 0 else np.zeros(16)
-            mgmt_subtype_entropy = _normalized_shannon_entropy(mgmt_counts, 16)
-
-            valid_ts = (w_type >= 0) & (w_type <= 2)
-            joint_idx = np.clip(w_type[valid_ts] * 16 + (w_sub[valid_ts] & 0x0F), 0, 47)
-            cur_hist_48 = np.bincount(joint_idx, minlength=48).astype(np.float64)
-            subtype_js_divergence = _jensen_shannon_divergence(cur_hist_48, self.calib_subtype_hist)
-
-            n_uniq_ta = len(set(w_ta[w_ta != ""]))
-            n_uniq_bssid = len(set(w_bssid[w_bssid != ""]))
-            n_uniq_ssid = len(set(w_ssid[w_ssid != ""]))
-            mac_ssid_cardinality = float(
-                np.log1p(n_uniq_ta) + 0.5 * np.log1p(n_uniq_bssid + n_uniq_ssid)
-            )
-
-            fcs_error_ratio = float(np.mean(bad_fcs[s_idx:e_idx]))
-            tot_air_us = float(np.sum(air_dur_us[s_idx:e_idx]))
-            rf_airtime_util = float(np.clip(tot_air_us / (WINDOW_SEC * 1_000_000.0), 0.0, 2.0))
-            cck_lowrate_ratio = float(np.mean(cck_flag[s_idx:e_idx]))
-            phy_channel_load = float(0.6 * rf_airtime_util + 0.4 * cck_lowrate_ratio)
-
-            nav_airtime_ratio = float(
-                np.clip(np.sum(nav_dur[s_idx:e_idx]) / (WINDOW_SEC * 1_000_000.0), 0.0, 2.0)
-            )
-
-            retry_ratio = float(np.mean(fc_retry[s_idx:e_idx]))
-            w_pwr = fc_pwrmgt[s_idx:e_idx]
-            pwr_flips = 0
-            for k in range(0, n_pkts, max(1, n_pkts // 64)):
-                ta_k = w_ta[k]
-                if ta_k:
-                    pv = int(w_pwr[k])
-                    if ta_k in self.last_pwr_by_ta and self.last_pwr_by_ta[ta_k] != pv:
-                        pwr_flips += 1
-                    self.last_pwr_by_ta[ta_k] = pv
-            retry_pwrmgt_score = float(retry_ratio + (pwr_flips / max(1, min(n_pkts, 64))))
-
-            n_data = int(np.sum(is_data))
-            n_ctrl = int(np.sum(is_ctrl))
-            ctrl_to_data_ratio = float(n_ctrl / (n_data + 1.0))
-
-            if n_pkts >= 3:
-                iats = np.maximum(np.diff(w_t), 0.0)
-                mu_iat = float(np.mean(iats)) + 1e-7
-                sd_iat = float(np.std(iats))
-                cv_iat = sd_iat / mu_iat
-                iat_fano_factor = float(np.log1p((sd_iat**2) / mu_iat))
-            else:
-                cv_iat = 1.0
-                iat_fano_factor = 0.0
-            data_iat_cv = float(
-                0.5 * np.log1p(n_data / WINDOW_SEC) + 0.5 * np.clip(cv_iat, 0.0, 5.0)
-            )
-
-            mu_mpdu = float(np.mean(w_mpdu))
-            sd_mpdu = float(np.std(w_mpdu))
-            cv_mpdu = sd_mpdu / max(mu_mpdu, 1.0)
-            mpdu_len_deviation = float(
-                abs(mu_mpdu - self.base_mpdu_len) / max(self.base_mpdu_len, 50.0)
-                + (1.0 / (1.0 + cv_mpdu))
-            )
-
-            w_ds = fc_ds[s_idx:e_idx]
-            ds_direction_asym = float(np.mean(w_ds[is_data] == 0)) if n_data > 0 else 0.0
-            frag_moredata_ratio = float(np.mean(fc_frag[s_idx:e_idx] | fc_mdata[s_idx:e_idx]))
-
-            cur_pps = n_pkts / WINDOW_SEC
-            self.ewma_pps_slow = 0.05 * cur_pps + 0.95 * self.ewma_pps_slow
-            ewma_rate_burst = float(cur_pps / max(self.ewma_pps_slow, 1.0))
-
-            non_normal = w_lbl[w_lbl != "Normal"]
-            if len(non_normal) > 0:
-                vals, cnts = np.unique(non_normal, return_counts=True)
-                win_label = str(vals[np.argmax(cnts)])
-                is_attack = 1
-                atk_frac = float(len(non_normal) / n_pkts)
-            else:
-                win_label = "Normal"
-                is_attack = 0
-                atk_frac = 0.0
-
-            if not self.calibrated and calibrate_initial_clean_windows > 0:
-                self.normal_windows_seen += 1
-                self.calib_subtype_hist += cur_hist_48
-                self.calib_mpdu_lengths.append(mu_mpdu)
-                if np.any(beacon_mask):
-                    b_tl = ie_len_sum[s_idx:e_idx][beacon_mask]
-                    b_tl = b_tl[b_tl > 0]
-                    if len(b_tl) > 0:
-                        self.calib_ie_lengths.extend(b_tl.tolist())
-                    b_mf = mfpc[s_idx:e_idx][beacon_mask]
-                    b_mf = b_mf[~np.isnan(b_mf)]
-                    if len(b_mf) > 0:
-                        self.base_pmf_capable = float(np.mean(b_mf) >= 0.5)
-                    for bm in w_bssid[beacon_mask]:
-                        if bm:
-                            self.known_bssids.add(bm)
-                self.base_mpdu_len = float(np.median(self.calib_mpdu_lengths))
-                if self.calib_ie_lengths:
-                    self.base_ie_len = float(np.median(self.calib_ie_lengths))
-                if self.normal_windows_seen >= calibrate_initial_clean_windows:
-                    self.calibrated = True
-
-            feature_values = [
-                deauth_disas_rate,
-                seq_gap_ratio,
-                rssi_dual_iir_res,
-                beacon_tsf_jitter,
-                beacon_fft_comb_ratio,
-                mgmt_subtype_entropy,
-                fcs_error_ratio,
-                phy_channel_load,
-                nav_airtime_ratio,
-                retry_pwrmgt_score,
-                data_iat_cv,
-                ctrl_to_data_ratio,
-                eapol_frame_rate,
-                rf_airtime_util,
-                ie_rsn_mismatch,
-                unprot_bcast_score,
-                eapol_handshake_asym,
-                kalman_rssi_nis,
-                tsf_clock_skew,
-                psd_spectral_entropy,
-                haar_dwt_burst_ratio,
-                subtype_js_divergence,
-                cck_lowrate_ratio,
-                mpdu_len_deviation,
-                mac_ssid_cardinality,
-                psd_spectral_flatness,
-                iat_fano_factor,
-                ds_direction_asym,
-                frag_moredata_ratio,
-                ewma_rate_burst,
-                mgmt_rssi_spread,
-                unprot_deauth_score,
-            ]
-            rows.append(
-                [w_id, w_win_start - t0, n_pkts, is_attack, atk_frac, win_label] + feature_values
-            )
-
-        columns = list(METADATA_HEAD_COLS) + list(FEATURE_POOL_32)
-        return pd.DataFrame(rows, columns=columns)
-
-
-def inspect_awid3_dataset_root(csv_root: Path) -> list[str]:
-    """Return discovered AWID3 attack scenario directories under a raw CSV root."""
-    if not csv_root.exists():
-        return []
-    found: list[str] = []
-    for sub in sorted(csv_root.iterdir()):
-        if sub.is_dir():
-            name = sub.name.split(".", 1)[-1] if "." in sub.name else sub.name
-            if name in AWID3_SCENARIOS:
-                found.append(name)
-    return found
-
-
-def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Inspect an AWID3 directory or extract one capture CSV.")
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument(
-        "--csv-root",
-        type=Path,
-        help="Path to raw AWID3 CSV root directory.",
+TABLE_SETS, TABLE_WAYS = 32, 4  # transmitters followed at once
+KNOWN_APS = 16  # access points that carry the name of the network
+UNIQUE_MAX = 384
+PULL = 8.0  # imaginary frames of usual traffic added to every ratio
+# Beacons come every 102.4 ms, at 9.77 Hz. With 1.5625 Hz per bin their rate and its first two harmonics
+# fall on bins 6.25, 12.5 and 18.75. Each lies between two neighbours.
+COMB_BINS = np.array([6, 7, 12, 13, 18, 19]) - 1
+
+
+def fnv1a(data: bytes) -> int:
+    """32-bit FNV-1a. Zero is reserved for "absent"."""
+    h = 2166136261
+    for b in data:
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h or 1
+
+
+def _mac_bytes(text: str) -> bytes:
+    """Six bytes, or none for the 46 damaged four-address frames that list two BSSIDs."""
+    return bytes.fromhex(text.replace(":", "")) if len(text) == 17 else b""
+
+
+def _hash_column(values: pd.Series, encode) -> np.ndarray:
+    """Hash every distinct text of a column once. Missing values become zero."""
+    codes, names = pd.factorize(values)
+    raw = [encode(n) for n in names]
+    return np.array([fnv1a(b) if b else 0 for b in raw] + [0], dtype=np.uint32)[codes]
+
+
+def _number(df: pd.DataFrame, column: str, default: float) -> np.ndarray:
+    """A column as numbers, with a default for missing values."""
+    values = pd.to_numeric(df[column], errors="coerce").to_numpy(np.float64)
+    return np.where(np.isfinite(values), values, default)
+
+
+def element_lengths(values: pd.Series) -> np.ndarray:
+    """Sum the tag lengths that Wireshark joins with hyphens, for example `7-8-4-52`."""
+    codes, names = pd.factorize(values)
+    sums = [sum(int(p) for p in str(n).split("-") if p.isdigit()) for n in names]
+    return np.array([*sums, 0], dtype=np.int64)[codes]
+
+
+def frames_from_csv(df: pd.DataFrame, origin_us: int = 0) -> np.ndarray:
+    """Convert AWID3 rows to frame records, keeping only what an ESP32-S3 can observe.
+
+    AWID3 was dissected with the network keys. The body of a protected frame is hidden here because a
+    passive receiver without the keys cannot read it.
+    """
+    f = np.zeros(len(df), FRAME)
+    t = np.rint(_number(df, "frame.time_relative", np.nan) * 1e6).astype(np.int64) - origin_us
+    f["t_us"], f["mac_us"], f["channel"] = t, t & 0xFFFFFFFF, 1
+    f["len"] = np.clip(_number(df, "frame.len", 64) - _number(df, "radiotap.length", 0), 10, 4096)
+    f["rate"] = np.clip(np.rint(10 * _number(df, "wlan_radio.data_rate", 6)), 10, 65535)
+    f["nav"] = np.clip(_number(df, "wlan.duration", 0), 0, 32767)
+    f["seq"] = _number(df, "wlan.seq", -1)
+    f["rssi"] = np.clip(_number(df, "wlan_radio.signal_dbm", -60), -127, 0)
+    kind = _number(df, "wlan.fc.type", 3).astype(np.uint8) << 4 | _number(df, "wlan.fc.subtype", 0).astype(
+        np.uint8
     )
-    source.add_argument("--csv-file", type=Path, help="One capture CSV in chronological order.")
-    parser.add_argument("--scenario", choices=AWID3_SCENARIOS)
-    parser.add_argument("--out-file", type=Path, help="Destination Parquet file for the extracted windows.")
-    args = parser.parse_args(argv)
-    if args.csv_root is not None:
-        if args.scenario or args.out_file:
-            parser.error("--scenario and --out-file require --csv-file")
-        scenarios = inspect_awid3_dataset_root(args.csv_root)
-        print(f"[EWIDS-FEATURES] Discovered {len(scenarios)} AWID3 scenarios: {scenarios}")
-        return
-    if not args.scenario or args.out_file is None or args.out_file.suffix.lower() != ".parquet":
-        parser.error("--csv-file requires --scenario and a Parquet --out-file")
-    if args.out_file.exists():
-        parser.error(f"Output already exists: {args.out_file}")
+    f["kind"] = kind
+    f["ta"] = _hash_column(df["wlan.ta"], _mac_bytes)
+    f["bssid"] = _hash_column(df["wlan.bssid"], _mac_bytes)
+    f["ssid"] = _hash_column(df["wlan.ssid"], lambda text: str(text).encode())
 
-    selected_columns = set(RAW_CSV_COLUMNS)
-    packets = pd.read_csv(args.csv_file, usecols=lambda name: name in selected_columns)
-    extractor = PacketWindowExtractor()
-    # A new capture uses the initial reference. The supplied labels are for output only.
-    try:
-        windows = extractor.process_dataframe(packets)
-    except KeyError as exc:
-        parser.error(f"Capture CSV is missing a required column: {exc}")
-    if windows.empty:
-        parser.error("The capture CSV contains no windows with usable timestamps.")
-    windows["Scenario"] = args.scenario
-    windows["seq_idx"] = windows["win_id"]
-    args.out_file.parent.mkdir(parents=True, exist_ok=True)
-    windows.to_parquet(args.out_file, index=False)
-    print(f"[EWIDS-FEATURES] Wrote {len(windows)} windows to {args.out_file}")
+    protected = _number(df, "wlan.fc.protected", 0) > 0
+    elements = np.where(protected, 0, element_lengths(df["wlan.tag.length"]))
+    beacon = (kind == 0x08) | (kind == 0x05)
+    f["ie_len"] = np.where(beacon, np.minimum(elements, 65535), 0)
+    f["tsf_us"] = np.where(beacon, np.clip(_number(df, "wlan.fixed.timestamp", 0), 0, 2.0**62), 0)
+    message = _number(df, "wlan_rsna_eapol.keydes.msgnr", 0)
+    f["eapol"] = np.where(
+        df["eapol.type"].notna() & ~protected, np.where((message >= 1) & (message <= 4), message, 5), 0
+    )
+    f["flags"] = (
+        RETRY * (_number(df, "wlan.fc.retry", 0) > 0)
+        + POWER_SAVE * (_number(df, "wlan.fc.pwrmgt", 0) > 0)
+        + PROTECTED * protected
+        + BROADCAST * (df["wlan.ra"].to_numpy() == "ff:ff:ff:ff:ff:ff")
+        + PMF * ((_number(df, "wlan.rsn.capabilities.mfpc", 0) > 0) & beacon & ~protected)
+        + ELEMENTS * (f["ie_len"] > 0)
+    )
+    return f
 
 
-if __name__ == "__main__":
-    main()
+def protected_network(f: np.ndarray, learn_us: int) -> tuple[int, int]:
+    """Address and name of the access point with the most beacons in the learning period."""
+    beacons = f[(f["kind"] == 0x08) & (f["ssid"] != 0) & (f["t_us"] < learn_us)]
+    if not len(beacons):
+        raise ValueError("No named access point in the learning period")
+    addresses, counts = np.unique(beacons["bssid"], return_counts=True)
+    bssid = addresses[counts.argmax()]
+    return int(bssid), int(beacons["ssid"][beacons["bssid"] == bssid][0])
+
+
+def belongs(f: np.ndarray, network: tuple[int, int]) -> np.ndarray:
+    """Frames that carry the address or the name of the protected access point."""
+    bssid, ssid = network
+    return (f["bssid"] == bssid) | (f["ta"] == bssid) | ((f["ssid"] != 0) & (f["ssid"] == ssid))
+
+
+class _Transmitter:
+    """What is remembered about one sender. The signal level survives a gap in the reception, the rest does not."""
+
+    __slots__ = ("fast", "median", "rx_us", "seq", "slow", "tsf_us", "visit")
+
+    def __init__(self):
+        self.visit = -1
+        self.median = None
+
+
+class Extractor:
+    """Follow the protected network frame by frame and add up every window."""
+
+    def __init__(self):
+        self.tables = [{} for _ in range(TABLE_SETS)]
+        self.known: dict[int, list] = {}  # BSSID: [element length, PMF votes, SSID]
+        self.packets = np.zeros(RING)
+        self.beacons = np.zeros(RING)
+        self.hann = np.hanning(RING)
+        self.visit = 0
+        self.new_visit = True
+
+    def start_visit(self) -> None:
+        """Call after a gap in the reception. Counters and clocks are compared again from here on."""
+        self.visit += 1
+        self.new_visit = True
+
+    def _transmitter(self, address: int) -> _Transmitter:
+        """Find a sender. In a full set the one that has been silent longest makes room."""
+        ways = self.tables[address & (TABLE_SETS - 1)]
+        state = ways.pop(address, None)
+        if state is None:
+            if len(ways) == TABLE_WAYS:
+                del ways[next(iter(ways))]
+            state = _Transmitter()
+        ways[address] = state  # the last key is the most recently heard
+        if state.visit != self.visit:
+            state.visit = self.visit
+            state.seq = -1
+            state.tsf_us = 0
+        return state
+
+    def _stranger(self, frame, learning: bool) -> float:
+        """Compare a beacon with the known access point of the same address.
+
+        An unknown address under the name of the network is a second access point that was not there while
+        learning: one, plus its difference from the known one. A lost PMF bit adds one more.
+        """
+        length, pmf = int(frame["ie_len"]), bool(frame["flags"] & PMF)
+        bssid, ssid = int(frame["bssid"]), int(frame["ssid"])
+        own = self.known.get(bssid)
+        value = 0.0
+        if own is None and learning and len(self.known) < KNOWN_APS:
+            own = self.known[bssid] = [length, 0, ssid]
+        elif like := own or next((r for r in self.known.values() if ssid and r[2] == ssid), None):
+            value = (own is None) + abs(length - like[0]) / max(like[0], 20) + (like[1] > 0 and not pmf)
+        if learning and own is not None:  # one step towards the median
+            own[0] += int(np.sign(length - own[0]))
+            own[1] = max(-32767, min(32767, own[1] + (1 if pmf else -1)))
+        return value
+
+    def window(self, f: np.ndarray, start_us: int, learning: bool = False) -> np.ndarray | None:
+        """Sums over the frames of one window, or None when it is empty. Access points are learned on request."""
+        bins = np.minimum((f["t_us"].astype(np.int64) - start_us) // BIN_US, BINS - 1)
+        kind = f["kind"].astype(np.int64)
+        beacon_like = (kind == 0x08) | (kind == 0x05)
+        for ring, chosen in ((self.packets, bins), (self.beacons, bins[beacon_like])):
+            ring[:-BINS] = ring[BINS:]
+            ring[-BINS:] = np.bincount(chosen, minlength=BINS)
+            if self.new_visit:
+                ring[:-BINS] = ring[-BINS:].mean()
+        self.new_visit = False
+        if len(f) == 0:
+            return None
+
+        s = np.zeros((), SUMS)
+        flags = f["flags"]
+        farewell = (kind == 0x0C) | (kind == 0x0A)
+        data = (kind >= 32) & (kind < KINDS) & (kind & NO_CONTENT == 0) & (f["eapol"] == 0)
+        s["kinds"] = np.bincount(kind, minlength=KINDS)[:KINDS]
+        s["data"], s["open"] = data.sum(), (data & (flags & PROTECTED == 0)).sum()
+        s["retries"] = (np.isin(kind, CONNECTION) & (flags & RETRY != 0)).sum()
+        s["farewell_all"] = (farewell & (flags & BROADCAST != 0)).sum()
+        s["message1"], s["message2"] = (f["eapol"] == 1).sum(), (f["eapol"] == 2).sum()
+        distinct = [min(UNIQUE_MAX, len(np.unique(f[c][f[c] != 0]))) for c in ("ta", "bssid", "ssid")]
+        s["addresses"] = np.log1p(distinct[0]) + 0.5 * np.log1p(distinct[1] + distinct[2])
+        s["nav"] = min(2.0, f["nav"].astype(np.int64).sum() / WINDOW_US)
+        s["airtime"] = min(2.0, np.sum(20 + 80 * f["len"].astype(np.float64) / f["rate"]) / WINDOW_US)
+
+        gaps = checked = 0
+        residual = skew = stranger = 0.0
+        heard = f["ta"] != 0
+        columns = ("ta", "bssid", "kind", "flags", "seq", "rssi", "tsf_us", "mac_us")
+        for i, ta, bssid, k, flag, seq, rssi, tsf, rx in zip(
+            np.flatnonzero(heard).tolist(), *(f[c][heard].tolist() for c in columns), strict=True
+        ):
+            t = self._transmitter(ta)
+            if k >= 16:
+                continue
+            # A station counts all its frames together, so its numbers also jump when it transfers data.
+            if seq >= 0 and (ta == bssid or k in CONNECTION):
+                if t.seq >= 0:
+                    step = (seq - t.seq) & 4095
+                    checked += 1
+                    gaps += (step == 0 and not flag & RETRY) or 8 < step < 4090
+                t.seq = seq
+            if ta == bssid:  # sent by an access point: follow its signal level
+                if t.median is None:
+                    t.median, t.fast, t.slow = [rssi, rssi], float(rssi), float(rssi)
+                middle = sorted((*t.median, rssi))[1]
+                t.median = [t.median[1], rssi]
+                t.fast = 0.2 * middle + 0.8 * t.fast
+                residual = max(residual, abs(middle - t.slow), abs(t.fast - t.slow))
+                t.slow = 0.02 * middle + 0.98 * t.slow
+            if k == 8:
+                if tsf:
+                    if t.tsf_us:
+                        elapsed = (rx - t.rx_us) & 0xFFFFFFFF
+                        step = tsf - t.tsf_us
+                        if step < -500:
+                            skew = max(skew, np.log10(1 - step))
+                        elif 1000 < elapsed <= 1_500_000:
+                            skew = max(skew, np.log10(1 + abs(step - elapsed) / 100))
+                    t.tsf_us, t.rx_us = tsf, rx
+                if flag & ELEMENTS:
+                    stranger = max(stranger, self._stranger(f[i], learning))
+        s["checked"], s["gaps"] = checked, gaps
+        s["stranger"], s["clock"], s["level"] = stranger, skew, residual
+
+        beacon_power, packet_power = self._spectrum(self.beacons), self._spectrum(self.packets)
+        s["beacons"], s["packets"] = self.beacons.sum(), self.packets.sum()
+        if beacon_power.sum() > 1e-9:
+            s["comb"] = beacon_power[COMB_BINS].sum() / beacon_power.sum()
+        s["haar"] = haar_detail_ratio(self.packets)
+        mean_power = packet_power.mean()
+        if mean_power > 1e-9:
+            floor = 1e-6 * mean_power
+            s["flatness"] = np.exp(np.log(packet_power + floor).mean()) / (mean_power + floor)
+        return s
+
+    def _spectrum(self, ring: np.ndarray) -> np.ndarray:
+        """Power of the bins 1 to 32 after mean removal and a Hann window."""
+        spectrum = np.fft.rfft((ring - ring.mean()) * self.hann)[1:]
+        return spectrum.real**2 + spectrum.imag**2
+
+
+def haar_detail_ratio(ring: np.ndarray) -> float:
+    """Share of the signal energy in the first two levels of Haar detail."""
+    x = ring - ring.mean()
+    energy = float(x @ x)
+    if energy <= 1e-9:
+        return 0.0
+    a = (x[0::2] + x[1::2]) / np.sqrt(2)
+    d1 = (x[0::2] - x[1::2]) / np.sqrt(2)
+    d2 = (a[0::2] - a[1::2]) / np.sqrt(2)
+    return float(min(1.0, (d1 @ d1 + d2 @ d2) / energy))
+
+
+@dataclass(frozen=True)
+class Usual:
+    """Habits of the protected network: the mix of its connection frames and the usual value of six ratios."""
+
+    kinds: np.ndarray
+    open: float
+    gaps: float
+    retries: float
+    comb: float
+    haar: float
+    flatness: float
+
+
+def usual(s: np.ndarray) -> Usual:
+    """Learn the habits from the sums of the learning windows. Every frame counts the same."""
+
+    def ratio(part, whole):
+        return part.sum(dtype=np.float64) / max(1.0, whole.sum(dtype=np.float64))
+
+    kinds = s["kinds"][:, CONNECTION].sum(axis=0, dtype=np.float64)
+    seen = kinds + 0.1  # a type that never came must not count as impossible
+    return Usual(
+        kinds=seen / seen.sum(),
+        open=ratio(s["open"], s["data"]),
+        gaps=ratio(s["gaps"], s["checked"]),
+        retries=ratio(s["retries"], kinds),
+        comb=ratio(s["comb"] * s["beacons"].astype(np.float64), s["beacons"]),
+        haar=ratio(s["haar"] * s["packets"].astype(np.float64), s["packets"]),
+        flatness=ratio(s["flatness"] * s["packets"].astype(np.float64), s["packets"]),
+    )
+
+
+def features(s: np.ndarray, u: Usual) -> np.ndarray:
+    """The 16 features of every window, one row each.
+
+    A ratio of two frames says little: one retry is already 50%. Therefore `PULL` imaginary frames with the usual
+    value are added to every ratio. They decide while a window is nearly empty and vanish in a busy one.
+
+    F2, F3 and F15 look at beacons and connection frames only (`CONNECTION`). How much the owners use their network
+    changes from hour to hour and is no sign of an attack, so it must not move these features.
+    """
+
+    def steady(part, whole, value):
+        return (part + PULL * value) / (whole + PULL)
+
+    kinds = s["kinds"][:, CONNECTION].astype(np.float64)
+    n = kinds.sum(axis=1)
+    p = steady(kinds, n[:, None], u.kinds)
+    middle = (p + u.kinds) / 2
+    divergence = (p * np.log2(p / middle) + u.kinds * np.log2(u.kinds / middle)).sum(axis=1) / 2
+    farewell = s["kinds"][:, [0x0A, 0x0C]].sum(axis=1, dtype=np.float64)
+    asked = s["kinds"][:, [0x00, 0x02]].sum(axis=1, dtype=np.float64) + s["message1"]
+    return np.column_stack(
+        [
+            farewell / WINDOW_SEC,
+            -(p * np.log2(p)).sum(axis=1) / np.log2(len(CONNECTION)),
+            np.clip(divergence, 0, 1),
+            steady(s["open"], s["data"], u.open) + s["farewell_all"] / (farewell + PULL),
+            steady(s["gaps"], s["checked"], u.gaps),
+            s["stranger"],
+            s["clock"],
+            s["addresses"],
+            s["level"],
+            steady(s["comb"] * s["beacons"], s["beacons"], u.comb),
+            steady(s["haar"] * s["packets"], s["packets"], u.haar),
+            steady(s["flatness"] * s["packets"], s["packets"], u.flatness),
+            s["nav"],
+            s["airtime"],
+            steady(s["retries"], n, u.retries),
+            asked / (s["message2"] + 1.0),
+        ]
+    ).astype(np.float64)

@@ -1,116 +1,130 @@
+/* The receiver. In promiscuous mode the radio hands over every frame it can decode, whoever it is for. */
 #include "wifi_sniffer.h"
+#include "esp_cpu.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include <stdlib.h>
+#include <string.h>
 
-/* Weighted 2.4 GHz hop schedule prioritizing non-overlapping channels 1, 6, 11 */
-static const uint8_t HOP_SCHEDULE[22] = {
-    1, 6, 11, 2, 3,
-    1, 6, 11, 4, 5,
-    1, 6, 11, 7, 8,
-    1, 6, 11, 9, 10, 12, 13
-};
+static ewids_queue_t *frames;
+static ewids_network_t kept; /* changed only while the receiver is off */
+static bool keep_all;        /* recording build */
+static _Atomic uint32_t cycles, received;
 
-static ewids_ringbuf_t* s_rb = NULL;
-
-static uint8_t rx_rate_half_mbps(const wifi_pkt_rx_ctrl_t* c) {
+/* PHY rate in 100 kbit/s. */
+static uint16_t rate(const wifi_pkt_rx_ctrl_t *c) {
+    static const uint16_t legacy[16] = {10,  20,  55,  110, 10,  20,  55,  110, /* DSSS and CCK */
+                                        480, 240, 120, 60,  540, 360, 180, 90}; /* OFDM */
+    static const uint16_t ht20[8] = {65, 130, 195, 260, 390, 520, 585, 650};
+    static const uint16_t ht40[8] = {135, 270, 405, 540, 810, 1080, 1215, 1350};
     if (c->sig_mode == 0) {
-        switch (c->rate) {
-            case 0x00: return 2U;   /* 1.0 Mbps CCK  */
-            case 0x01: return 4U;   /* 2.0 Mbps CCK  */
-            case 0x02: return 11U;  /* 5.5 Mbps CCK  */
-            case 0x03: return 22U;  /* 11.0 Mbps CCK */
-            case 0x0B: return 12U;  /* 6.0 Mbps OFDM */
-            case 0x0F: return 18U;  /* 9.0 Mbps OFDM */
-            case 0x0A: return 24U;  /* 12.0 Mbps OFDM */
-            case 0x0E: return 36U;  /* 18.0 Mbps OFDM */
-            case 0x09: return 48U;  /* 24.0 Mbps OFDM */
-            case 0x0D: return 72U;  /* 36.0 Mbps OFDM */
-            case 0x08: return 96U;  /* 48.0 Mbps OFDM */
-            case 0x0C: return 108U; /* 54.0 Mbps OFDM */
-            default:   return 12U;
+        return legacy[c->rate & 15];
+    }
+    const uint32_t r = (c->cwb ? ht40 : ht20)[c->mcs & 7];
+    return (uint16_t)(c->sgi ? r * 10 / 9 : r);
+}
+
+/* Called by the Wi-Fi driver for every frame. Must be quick: parse, keep only our network, put it into the
+ * queue. */
+static void on_frame(void *buffer, wifi_promiscuous_pkt_type_t type) {
+    const uint32_t start = esp_cpu_get_cycle_count();
+    const wifi_promiscuous_pkt_t *packet = buffer;
+    const wifi_pkt_rx_ctrl_t *c = &packet->rx_ctrl;
+    if (type == WIFI_PKT_MISC || c->rx_state || c->sig_len <= 4) {
+        return;
+    }
+    const ewids_rx_t rx = {.t_us = (uint64_t)esp_timer_get_time(),
+                           .mac_us = c->timestamp,
+                           .len = c->sig_len,
+                           .rate = rate(c),
+                           .rssi = c->rssi,
+                           .channel = c->channel};
+    ewids_frame_t f;
+    if (ewids_parse(&rx, packet->payload, c->sig_len - 4U, &f)) { /* the last four bytes are the FCS */
+        atomic_fetch_add_explicit(&received, 1, memory_order_relaxed);
+        if (keep_all ? f.ta != 0 : ewids_belongs(&kept, &f)) {
+            ewids_queue_push(frames, &f);
         }
     }
-    if (c->sig_mode == 1) {
-        static const uint8_t ht20_half[8] = { 13U, 26U, 39U, 52U, 78U, 104U, 117U, 130U };
-        return ht20_half[c->mcs & 7U];
-    }
-    return 130U;
+    atomic_fetch_add_explicit(&cycles, esp_cpu_get_cycle_count() - start, memory_order_relaxed);
 }
 
-static void sniffer_rx_cb(void* buf, wifi_promiscuous_pkt_type_t type) {
-    if (!s_rb || !buf) return;
-    const wifi_promiscuous_pkt_t* pkt = (const wifi_promiscuous_pkt_t*)buf;
-    const wifi_pkt_rx_ctrl_t* c       = &pkt->rx_ctrl;
-
-    /* Type-aware Layer-2 capture ceiling:
-     * - Management frames up to 512 B so the RSN element (tag 48) behind vendor and HE elements is kept.
-     * - Control and Data frames capped at 64 B (MAC + LLC/SNAP + EAPOL header; payload is not kept).
-     * - WIFI_PKT_MISC / FCS-failed frames pass no payload and are only counted as PHY errors. */
-    uint16_t cap_len = 0U;
-    if (type == WIFI_PKT_MGMT && c->rx_state == 0) {
-        cap_len = (c->sig_len > EWIDS_MGMT_CAP_LEN) ? (uint16_t)EWIDS_MGMT_CAP_LEN : (uint16_t)c->sig_len;
-    } else if ((type == WIFI_PKT_CTRL || type == WIFI_PKT_DATA) && c->rx_state == 0) {
-        cap_len = (c->sig_len > EWIDS_CTRL_DATA_CAP_LEN) ? (uint16_t)EWIDS_CTRL_DATA_CAP_LEN : (uint16_t)c->sig_len;
-    }
-
-    /* ESP-IDF sig_len includes four FCS bytes. Keep the on-air length
-     * for airtime, but never expose any of the FCS as MAC bytes. */
-    const uint16_t mac_len = c->sig_len > 4U ? (uint16_t)(c->sig_len - 4U) : 0U;
-    if (cap_len > mac_len) cap_len = mac_len;
-
-    (void)ewids_core0_parse_and_push_on_channel(
-        s_rb,
-        (uint64_t)esp_timer_get_time(),
-        (int8_t)c->rssi,
-        (int8_t)c->noise_floor,
-        rx_rate_half_mbps(c),
-        (uint8_t)c->sig_mode,
-        (uint8_t)c->rx_state,
-        (uint16_t)c->sig_len,
-        (cap_len > 0U) ? pkt->payload : NULL,
-        cap_len,
-        (uint8_t)c->channel
-    );
-}
-
-void ewids_sniffer_start(ewids_ringbuf_t* rb, uint8_t initial_channel) {
-    s_rb = rb;
+void ewids_sniffer_start(ewids_queue_t *queue) {
+    frames = queue;
+    wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
+    config.nvs_enable = 0;
+    const wifi_promiscuous_filter_t types = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT |
+                                                            WIFI_PROMIS_FILTER_MASK_CTRL |
+                                                            WIFI_PROMIS_FILTER_MASK_DATA};
+    const wifi_promiscuous_filter_t control = {.filter_mask = WIFI_PROMIS_CTRL_FILTER_MASK_ALL};
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    cfg.nvs_enable = 0;
-    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    ESP_ERROR_CHECK(esp_wifi_init(&config));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-    /* Receive-only: the sniffer never transmits */
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_NULL));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_NULL)); /* neither station nor access point */
     ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_filter(&types));
+    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_ctrl_filter(&control));
+    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_rx_cb(on_frame));
+}
 
-    wifi_promiscuous_filter_t filt = {
-        .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT |
-                       WIFI_PROMIS_FILTER_MASK_CTRL |
-                       WIFI_PROMIS_FILTER_MASK_DATA |
-                       WIFI_PROMIS_FILTER_MASK_DATA_AMPDU |
-                       WIFI_PROMIS_FILTER_MASK_FCSFAIL
-    };
-    wifi_promiscuous_filter_t ctrl_filt = {
-        .filter_mask = WIFI_PROMIS_CTRL_FILTER_MASK_ALL
-    };
-    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_filter(&filt));
-    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_ctrl_filter(&ctrl_filt));
-    ESP_ERROR_CHECK(esp_wifi_set_promiscuous_rx_cb(&sniffer_rx_cb));
-    ESP_ERROR_CHECK(ewids_sniffer_set_channel(initial_channel));
+unsigned ewids_sniffer_scan(ewids_access_point_t *list, unsigned room) {
+    /* 250 ms per channel hold at least two beacons, so a weak network is seldom missed. The whole scan must
+     * stay below the watchdog period. A passive scan sends no probe requests. */
+    const wifi_scan_config_t passive = {.scan_type = WIFI_SCAN_TYPE_PASSIVE, .scan_time.passive = 250};
+    uint16_t n = 0;
+    wifi_ap_record_t *records = NULL;
+    bool ok = esp_wifi_set_promiscuous(false) == ESP_OK && esp_wifi_set_mode(WIFI_MODE_STA) == ESP_OK &&
+              esp_wifi_scan_start(&passive, true) == ESP_OK && esp_wifi_scan_get_ap_num(&n) == ESP_OK && n;
+    ok = ok && (records = malloc(n * sizeof(*records))) &&
+         esp_wifi_scan_get_ap_records(&n, records) == ESP_OK;
+    if (!ok) {
+        esp_wifi_clear_ap_list();
+    }
+    esp_wifi_set_mode(WIFI_MODE_NULL);
+    unsigned count = 0;
+    for (unsigned i = 0; ok && i < n && count < room; ++i) {
+        const wifi_ap_record_t *r = &records[i];
+        const size_t length = strlen((const char *)r->ssid);
+        if (!length) {
+            continue;
+        }
+        ewids_access_point_t *ap = &list[count++];
+        *ap = (ewids_access_point_t){.network = {ewids_hash(r->bssid, 6), ewids_hash(r->ssid, length)},
+                                     .channel = r->primary,
+                                     .security = (uint8_t)r->authmode,
+                                     .rssi = r->rssi};
+        for (size_t k = 0; k < length; ++k) {
+            ap->name[k] = r->ssid[k] < 0x20 || r->ssid[k] == 0x7F ? '?' : (char)r->ssid[k];
+        }
+    }
+    free(records);
+    return count;
+}
+
+/* Switch the receiver on, on one channel. */
+static void receive(uint8_t channel) {
     ESP_ERROR_CHECK(esp_wifi_set_promiscuous(true));
+    ESP_ERROR_CHECK(esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE));
 }
 
-esp_err_t ewids_sniffer_set_channel(uint8_t channel) {
-    if (channel < 1U || channel > 13U) return ESP_ERR_INVALID_ARG;
-    return esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+void ewids_sniffer_listen_all(uint8_t channel) {
+    esp_wifi_set_promiscuous(false);
+    keep_all = true;
+    receive(channel);
 }
 
-uint8_t ewids_sniffer_next_hop_channel(uint8_t* slot_idx) {
-    if (!slot_idx) return 1U;
-    *slot_idx = (uint8_t)((*slot_idx + 1U) % sizeof(HOP_SCHEDULE));
-    return HOP_SCHEDULE[*slot_idx];
+void ewids_sniffer_listen(const ewids_network_t *network, uint8_t channel) {
+    esp_wifi_set_promiscuous(false);
+    kept = *network;
+    keep_all = false;
+    receive(channel);
 }
+
+void ewids_sniffer_tune(uint8_t channel) { esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE); }
+
+uint32_t ewids_sniffer_take_cycles(void) { return atomic_exchange(&cycles, 0); }
+
+uint32_t ewids_sniffer_take_received(void) { return atomic_exchange(&received, 0); }

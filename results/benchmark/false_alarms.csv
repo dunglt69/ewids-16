@@ -1,0 +1,7 @@
+capture,normal_windows,false_positives,before_first_label,with_foreign_beacon,with_deauth_only,with_neither,clean_normal_windows,missed_attack_windows
+(Re)Assoc,512,0,0,0,0,0,512,0
+Deauth,495,0,0,0,0,0,495,0
+Disas,491,1,0,0,0,1,491,0
+Evil_Twin,680,97,30,97,0,0,583,15
+Rogue_AP,556,100,1,0,99,1,457,0
+total,2734,198,31,97,99,2,2538,15

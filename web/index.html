@@ -1,0 +1,2020 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EWIDS-16</title>
+<!-- The console of EWIDS-16. One file without any network access: it talks to the board over USB with the
+     Web Serial API of Chrome and Edge. A network name comes from the air and may be hostile, so names are
+     only ever written as text, never as HTML. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" id="tab-icon" href="data:,">
+<style>
+/* ---------- Colours and basics ---------- */
+:root {
+  --ink: #161b22; --soft: #58636f; --line: #e1e5ea; --edge: #b9c2cc; --fill: #f4f6f8;
+  --accent: #0b5cad; --accent-dark: #084a8c; --accent-soft: #e9f1fa; --accent-pale: #7ea6d1;
+  --attack: #c4162a; --attack-soft: #fdeef0; --warning: #9a5200; --warning-mark: #d97a06; --warning-soft: #fdf5e9;
+  --good: #1a7a48; --low: #7b8794;
+  --bar-height: 64px;
+  color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body {
+  background: #fff; color: var(--ink); font: 400 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+h1, h2 { font-size: 15px; line-height: 20px; font-weight: 600; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.soft { color: var(--soft); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.bars { width: 18px; height: 14px; flex: none; fill: var(--edge); vertical-align: -2px; }
+.bars .on { fill: currentColor; }
+
+button { font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 34px; padding: 0 14px;
+  background: #fff; border: 1px solid var(--edge); border-radius: 6px; white-space: nowrap;
+}
+.button:hover { background: var(--fill); border-color: var(--soft); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.button.primary:hover { background: var(--accent-dark); }
+.button:disabled { background: var(--fill); border-color: var(--line); color: var(--soft); cursor: default; }
+.button .icon { width: 17px; height: 17px; }
+.icon-button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; background: none; border: 0; border-radius: 6px; }
+.icon-button:hover { background: var(--fill); }
+
+/* A row of choices of which one is active */
+.choices { display: inline-flex; border: 1px solid var(--edge); border-radius: 6px; padding: 0; min-width: 0; }
+.choices label { position: relative; padding: 5px 12px; cursor: pointer; border-left: 1px solid var(--line); white-space: nowrap; }
+.choices label:first-of-type { border-left: 0; border-radius: 5px 0 0 5px; }
+.choices label:last-of-type { border-radius: 0 5px 5px 0; }
+.choices label:hover { background: var(--fill); }
+.choices label:has(:checked) { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.choices input { position: absolute; opacity: 0; pointer-events: none; }
+.choices.small label { padding: 2px 10px; font-size: 13px; }
+
+/* ---------- Connect screen ---------- */
+#welcome { min-height: 100vh; display: grid; grid-template-columns: minmax(440px, 5fr) 7fr; }
+.intro { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 48px clamp(32px, 6vw, 112px); }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
+.brand svg { width: 26px; height: 26px; flex: none; }
+.intro h1 { font-size: 30px; line-height: 38px; margin: 40px 0 20px; letter-spacing: -.01em; }
+.steps { list-style: none; padding: 0; margin-bottom: 28px; font-size: 16px; line-height: 24px; counter-reset: step; }
+.steps li { display: flex; gap: 14px; padding: 7px 0; counter-increment: step; }
+.steps li::before { content: counter(step); width: 24px; height: 24px; flex: none; border: 1px solid var(--edge); border-radius: 50%; text-align: center; font-size: 13px; line-height: 22px; }
+.intro .button { min-height: 42px; padding: 0 26px; font-size: 16px; }
+#problem { max-width: 46ch; color: var(--attack); }
+#problem:not(:empty) { margin-top: 18px; }
+.intro details { margin-top: 22px; max-width: 46ch; color: var(--soft); }
+.intro summary { cursor: pointer; width: max-content; }
+.intro details p { margin-top: 6px; }
+.drawing { display: grid; align-items: center; border-left: 1px solid var(--line); overflow: hidden; }
+.drawing svg { width: 100%; max-height: 100vh; fill: #fff; stroke: var(--ink); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.drawing .fine { stroke: var(--edge); }
+.drawing .cable { stroke: var(--accent); stroke-width: 2.4; }
+.drawing text { font-size: 10px; fill: var(--soft); stroke: none; }
+.drawing text.here { fill: var(--accent); font-weight: 600; }
+#welcome.busy .lamp { fill: var(--accent); animation: blink 1s steps(2, jump-none) infinite; }
+@keyframes blink { from { opacity: 1; } to { opacity: .15; } }
+
+/* ---------- Frame: navigation, state bar, pages ---------- */
+#console { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--line); }
+.side .brand { height: var(--bar-height); padding: 0 20px; border-bottom: 1px solid var(--line); }
+.side nav { display: grid; gap: 2px; padding: 12px; }
+.side a { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 10px; border-radius: 6px; color: var(--ink); text-decoration: none; }
+.side a:hover { background: var(--fill); }
+.side a[aria-current] { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.side a .dot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--attack); }
+
+#bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; min-height: var(--bar-height); padding: 0 16px 0 24px; background: #fff; border-bottom: 1px solid var(--line); --state: var(--soft); }
+#bar[data-state=protected] { --state: var(--good); }
+#bar[data-state=learning] { --state: var(--accent); }
+#bar[data-state=lost], #bar[data-state=silent] { --state: var(--warning); }
+#bar[data-state=attack] { background: var(--attack); border-color: var(--attack); color: #fff; --state: #fff; }
+#bar[data-state=attack] .icon-button:hover { background: rgb(255 255 255 / .16); }
+#bar[data-state=attack] :focus-visible { outline-color: #fff; }
+.condition { display: flex; align-items: center; gap: 10px; color: var(--state); font-size: 19px; line-height: 26px; font-weight: 600; white-space: nowrap; }
+.condition .icon { width: 26px; height: 26px; }
+#guarded, #message { margin-left: 20px; padding-left: 20px; border-left: 1px solid var(--line); }
+#bar[data-state=attack] :is(#guarded, #message) { border-color: rgb(255 255 255 / .4); }
+#guarded { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#guarded b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+#guarded span { white-space: nowrap; }
+#bar[data-state=attack] .bars { fill: rgb(255 255 255 / .4); }
+#bar[data-state=attack] .bars .on { fill: #fff; }
+#message { max-width: 62ch; }
+.tools { display: flex; gap: 2px; margin-left: auto; padding-left: 16px; }
+#progress { position: absolute; left: 0; bottom: -1px; height: 3px; background: var(--accent); }
+
+#notice { display: flex; align-items: center; gap: 12px; padding: 8px 16px 8px 24px; background: var(--warning-soft); border-bottom: 1px solid var(--line); }
+#notice.info { background: var(--accent-soft); }
+#notice button { margin-left: auto; }
+
+#console main { display: flex; flex-direction: column; min-width: 0; }
+.page { flex: 1; display: flex; flex-direction: column; }
+.page > .split:last-child { flex: 1; }
+.page > .split:last-child > .pane { border-bottom: 0; }
+.pane { padding: 16px 24px; border-bottom: 1px solid var(--line); min-width: 0; }
+.head { display: flex; align-items: center; gap: 8px 16px; min-height: 28px; margin-bottom: 10px; flex-wrap: wrap; }
+.head > :last-child:not(:first-child, .reading) { margin-left: auto; }
+.reading { color: var(--soft); }
+.reading b { color: var(--ink); font-weight: 600; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+.split > :last-child { border-left: 1px solid var(--line); }
+.split > div > .pane:last-child { border-bottom: 0; }
+.split.ruled { border-bottom: 1px solid var(--line); }
+.split.ruled > .pane { border-bottom: 0; }
+.legend { display: flex; gap: 16px; list-style: none; padding: 0; font-size: 13px; color: var(--soft); }
+.empty { color: var(--soft); padding: 20px 0; }
+
+.severity { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.severity::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--low); }
+.severity.high::before { background: var(--attack); }
+.severity.medium::before { background: var(--warning-mark); }
+
+/* Name on the left, value on the right */
+.facts > div { display: flex; align-items: center; gap: 12px; min-height: 36px; border-top: 1px solid var(--line); }
+.facts > div:first-child { border-top: 0; }
+.facts dt { color: var(--soft); white-space: nowrap; }
+.facts dd { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.tall { display: flex; flex-direction: column; }
+.tall .facts { flex: 1; display: grid; grid-auto-rows: 1fr; }
+.facts canvas { width: 116px; height: 28px; margin-left: auto; }
+.facts canvas + dd { margin-left: 0; min-width: 56px; }
+.meter { height: 6px; border-radius: 3px; background: var(--accent-soft); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); }
+.facts .meter { width: 116px; margin-left: auto; }
+.facts .meter + dd { margin-left: 0; min-width: 56px; }
+
+/* ---------- Tables ---------- */
+table { width: 100%; border-collapse: collapse; }
+th { height: 32px; padding: 0 16px 0 0; text-align: left; font-size: 13px; font-weight: 400; color: var(--soft); border-bottom: 1px solid var(--edge); white-space: nowrap; }
+td { height: 36px; padding: 0 16px 0 0; border-bottom: 1px solid var(--line); }
+th.number, td.number { text-align: right; }
+.number + :not(.number) { padding-left: 16px; }
+th button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 0; background: none; border: 0; font-weight: 400; }
+th button::after { content: ""; width: 0; border: 4px solid transparent; }
+th[aria-sort] button { color: var(--ink); font-weight: 600; }
+th[aria-sort=descending] button::after { border-top-color: currentColor; transform: translateY(2px); }
+th[aria-sort=ascending] button::after { border-bottom-color: currentColor; transform: translateY(-2px); }
+.rows tr { cursor: pointer; scroll-margin: calc(var(--bar-height) + 46px) 0 12px; }
+.rows tr:hover { background: var(--fill); }
+.rows tr.chosen { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.rows tr.ongoing { color: var(--attack); font-weight: 600; }
+.bleed { width: calc(100% + 24px); margin: 0 -12px; }
+.bleed :is(td, th):first-child, .list :is(td, th):first-child { padding-left: 12px; }
+.rows td button { padding: 6px 0; background: none; border: 0; font-weight: inherit; text-align: left; white-space: nowrap; }
+.rows td button span { display: inline-block; min-width: 76px; margin-right: 7px; color: var(--soft); font-weight: 400; }
+.rows .ongoing td button span { color: inherit; }
+.rows .none { color: var(--soft); }
+
+/* ---------- Dashboard ---------- */
+.figures { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; border-bottom: 1px solid var(--line); }
+.figures > div { padding: 14px 24px 16px; border-left: 1px solid var(--line); min-width: 0; }
+.figures > div:first-child { border-left: 0; }
+.figures dt { color: var(--soft); }
+.figures dd:nth-of-type(1) { font-size: 22px; line-height: 32px; font-weight: 600; letter-spacing: -.005em; }
+.figures dd:nth-of-type(2) { font-size: 13px; color: var(--soft); }
+.figures .now dd { color: var(--attack); }
+
+#timeline { position: relative; height: 106px; margin-top: -6px; }
+#marks { position: absolute; inset: 20px 0 24px; border-bottom: 1px solid var(--edge); }
+#marks button { position: absolute; bottom: 0; min-width: 5px; padding: 0; border: 0; border-radius: 2px 2px 0 0; background: var(--low); height: 36%; box-shadow: -1px 0 #fff, 1px 0 #fff; }
+#marks .medium { background: var(--warning-mark); height: 66%; }
+#marks .high { background: var(--attack); height: 100%; }
+#marks button::before { content: ""; position: absolute; inset: 0 -5px; }
+#marks button:hover { filter: brightness(.8); }
+#marks .nothing { position: absolute; inset: 0; display: grid; place-items: center; color: var(--soft); }
+#marks .nothing span { padding: 2px 12px; background: #fff; }
+#hours span { position: absolute; top: 20px; bottom: 0; border-left: 1px solid var(--line); font-size: 12px; color: var(--soft); }
+#hours b { position: absolute; bottom: 0; left: 0; transform: translateX(-50%); font-weight: 400; white-space: nowrap; line-height: 18px; }
+#hours .date b { color: var(--ink); font-weight: 600; }
+#hours .present { border: 0; }
+#hours .present b { left: auto; right: 0; transform: none; color: var(--ink); font-weight: 600; }
+#hours .started { top: 0; bottom: 24px; border-left: 1px dashed var(--soft); }
+#hours .started b { bottom: auto; top: 0; left: 6px; transform: none; }
+#hours .started.late b { left: auto; right: 6px; }
+
+canvas { display: block; width: 100%; }
+#level-chart { height: 180px; }
+#traffic-chart { height: 122px; }
+.live .head:not(:first-child) { margin: 10px 0 4px; }
+
+#days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; height: 188px; }
+#days > div { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; font-size: 12px; line-height: 18px; color: var(--soft); }
+#days i { width: 22px; background: var(--low); margin-top: 2px; }
+#days i:first-of-type { border-radius: 3px 3px 0 0; }
+#days .medium { background: var(--warning-mark); }
+#days .high { background: var(--attack); }
+#days b { color: var(--ink); font-weight: 600; }
+#days em { width: 100%; font-style: normal; text-align: center; border-top: 1px solid var(--edge); margin-top: 0; padding-top: 3px; }
+
+#tip { position: fixed; z-index: 9; max-width: 280px; padding: 6px 10px; border-radius: 5px; background: var(--ink); color: #fff; font-size: 13px; line-height: 18px; white-space: pre-line; pointer-events: none; }
+
+/* ---------- Events ---------- */
+.toolbar { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+.toolbar h1 { font-size: 17px; line-height: 34px; }
+.toolbar .last { margin-left: auto; }
+.checks { display: flex; gap: 16px; border: 0; padding: 0; }
+.checks label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.checks input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.list { padding: 0 24px 24px 12px; min-width: 0; }
+.list thead th { position: sticky; top: var(--bar-height); z-index: 1; height: 38px; background: #fff; box-shadow: inset 0 -1px var(--edge); border: 0; }
+.list .foot { display: flex; align-items: center; gap: 16px; padding: 12px; color: var(--soft); }
+.details { position: sticky; top: var(--bar-height); padding: 18px 24px; }
+.details .head { margin-bottom: 4px; }
+.details .say { font-size: 16px; line-height: 23px; font-weight: 600; margin-bottom: 14px; }
+.details .icon-button { display: none; }
+.details .facts + p { margin-top: 12px; }
+
+/* ---------- Network ---------- */
+.name { font-size: 18px; line-height: 26px; font-weight: 600; overflow-wrap: anywhere; margin-bottom: 6px; }
+.warn { color: var(--warning); }
+.tag { margin-left: 12px; font-size: 13px; color: var(--good); }
+.tag.learning { color: var(--accent); }
+#network-page .pane { border-bottom: 0; }
+#setup { border-top: 1px solid var(--line); }
+.caution { padding: 10px 12px; margin: 12px 0; background: var(--warning-soft); border-left: 3px solid var(--warning-mark); }
+.points { margin: 4px 0 14px; }
+.points td, .points th { height: 30px; }
+#setup fieldset { border: 0; padding: 0; margin: 8px 0 6px; }
+#setup .choices { display: flex; }
+#setup .choices label { flex: 1; text-align: center; padding: 6px 0; }
+#setup legend { padding: 0; margin-bottom: 4px; }
+#setup p { margin-bottom: 14px; }
+#setup .button { width: 100%; }
+.learned { display: flex; justify-content: space-between; margin: 6px 0; }
+.learned b { font-size: 22px; line-height: 28px; font-weight: 600; }
+.learned span { align-self: flex-end; }
+
+/* ---------- Device ---------- */
+.histories { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.histories .pane { border-bottom: 0; border-left: 1px solid var(--line); }
+.histories .pane:first-child { border-left: 0; }
+.histories canvas { height: 150px; }
+.histories .reading { margin-left: auto; }
+.controls { display: grid; gap: 8px; }
+.controls .button { justify-content: flex-start; }
+
+/* ---------- Smaller windows ---------- */
+@media (max-width: 1500px) {
+  .split { grid-template-columns: minmax(0, 1fr) 332px; }
+  .histories canvas { height: 118px; }
+  #level-chart { height: 168px; }
+  #traffic-chart { height: 106px; }
+}
+@media (max-width: 1200px) {
+  .wide-only { display: none; }
+}
+@media (max-width: 1000px) {
+  :root { --bar-height: 56px; }
+  #console { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .side { position: static; height: auto; display: flex; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side .brand { border: 0; height: 52px; }
+  .side nav { display: flex; padding: 0 8px; margin-left: auto; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .split > :last-child { border-left: 0; border-top: 1px solid var(--line); }
+  .toolbar { column-gap: 12px; }
+  .toolbar .choices label { padding: 5px 10px; }
+  .figures { grid-template-columns: 1fr 1fr; }
+  .figures > div:nth-child(odd) { border-left: 0; }
+  .figures > div:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  #bar { flex-wrap: wrap; padding: 8px 12px 8px 20px; row-gap: 4px; }
+  #message { order: 5; flex-basis: 100%; margin: 0; padding: 0; border: 0; }
+  .details { display: none; }
+  .details.picked { display: block; position: fixed; inset: auto 0 0; z-index: 5; background: #fff; border-top: 2px solid var(--accent); max-height: 75vh; overflow: auto; }
+  .details .icon-button { display: grid; }
+  #welcome { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .drawing { grid-row: 1; border: 0; border-bottom: 1px solid var(--line); }
+  .intro { justify-content: flex-start; }
+}
+@media (max-width: 560px) {
+  .side { flex-direction: column; align-items: stretch; }
+  .side .brand { height: 46px; }
+  .side nav { margin: 0; padding: 0 4px 4px; justify-content: space-between; }
+  .side a { gap: 6px; padding: 0 8px; height: 40px; font-size: 13px; }
+  .side a .icon { width: 17px; height: 17px; }
+  .pane, .figures > div, .toolbar { padding-left: 16px; padding-right: 16px; }
+  .figures dd:nth-of-type(1) { font-size: 19px; line-height: 28px; }
+  .list { padding: 0 8px 16px; }
+  .narrow-off { display: none; }
+  .condition { font-size: 17px; }
+  #guarded { order: 4; flex-basis: 100%; margin: 0; padding: 0; border: 0; }
+  #hours span:nth-child(even):not(.present, .started) b { display: none; }
+  td, th { padding-right: 10px; }
+  .histories { grid-template-columns: 1fr; }
+  .histories .pane { border-left: 0; border-top: 1px solid var(--line); }
+  .intro { padding: 24px 20px; }
+  .intro h1 { margin-top: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { #welcome.busy .lamp { animation: none; } }
+</style>
+</head>
+<body>
+<!-- ---------- Drawings that are used more than once ---------- -->
+<svg hidden>
+  <symbol id="i-logo" viewBox="0 0 26 26"><rect width="26" height="26" rx="6" fill="#0b5cad"/><path d="M5.500 11.500a10.600 10.600 0 0 1 15 0M8.700 14.800a6 6 0 0 1 8.600 0" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="13" cy="18.800" r="1.900" fill="#fff"/></symbol>
+  <symbol id="i-dashboard" viewBox="0 0 24 24"><path d="M2.500 12.500h4L9.500 5l5 14 3-6.500h4"/></symbol>
+  <symbol id="i-events" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-network" viewBox="0 0 24 24"><path d="M2.500 9.500a14.500 14.500 0 0 1 19 0M5.700 13a10 10 0 0 1 12.600 0M9 16.500a5 5 0 0 1 6 0M12 20h.01"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><path d="M6.500 6.500h11v11h-11zM10 10h4v4h-4zM9.500 6.500v-3M14.500 6.500v-3M9.500 20.500v-3M14.500 20.500v-3M6.500 9.500h-3M6.500 14.500h-3M20.500 9.500h-3M20.500 14.500h-3"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM15.500 9a4.200 4.200 0 0 1 0 6M18.300 6.500a7.800 7.800 0 0 1 0 11"/></symbol>
+  <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500l4.500 4v-13l-4.500 4zM16 9.500l5 5M21 9.500l-5 5"/></symbol>
+  <symbol id="i-shown" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></symbol>
+  <symbol id="i-hidden" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><path d="M4.500 19.500l15-15"/></symbol>
+  <symbol id="i-unplug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3.500a6 6 0 0 1-12 0zM12 17.500V21"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M20 11.500a8 8 0 1 0-2 5.800M20.500 5v6.500H14"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M4.500 19.500h15"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-protected" viewBox="0 0 24 24"><path d="M12 2.800l7.500 2.900v5.600c0 4.700-3 8-7.500 9.900-4.500-1.900-7.500-5.200-7.500-9.900V5.700zM8.500 11.800l2.500 2.500 4.500-4.800"/></symbol>
+  <symbol id="i-attack" viewBox="0 0 24 24"><path d="M12 3.500l9.500 16.500h-19zM12 10v4.500M12 17.300h.01"/></symbol>
+  <symbol id="i-learning" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/></symbol>
+  <symbol id="i-lost" viewBox="0 0 24 24"><path d="M2.500 9.500a14.500 14.500 0 0 1 5-3.200M12 5.700c3.600 0 6.900 1.400 9.500 3.800M9 16.500a5 5 0 0 1 6 0M12 20h.01M4 4l16 16"/></symbol>
+  <symbol id="i-none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></symbol>
+  <symbol id="i-silent" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.500v5.500M12 16.300h.01"/></symbol>
+</svg>
+
+<!-- ---------- Before a board is connected ---------- -->
+<main id="welcome">
+  <section class="intro">
+    <div class="brand"><svg><use href="#i-logo"/></svg>EWIDS-16</div>
+    <h1>Connect the device</h1>
+    <ol class="steps" id="steps">
+      <li>Plug the USB cable into the port marked UART.</li>
+      <li>Press Connect.</li>
+      <li>Choose the port in the list and confirm.</li>
+    </ol>
+    <button class="button primary" id="connect">Connect</button>
+    <p id="problem" role="alert"></p>
+    <details id="no-port"><summary>No port in the list?</summary><p>Try another cable, because many cables only charge. Then plug the device in again.</p></details>
+  </section>
+  <div class="drawing" aria-hidden="true">
+    <svg viewBox="0 60 710 300" preserveAspectRatio="xMinYMid meet">
+      <path class="cable" d="M0 330C90 330 40 170 130 170h34"/>
+      <path class="cable" d="M164 156h50v28h-50zM214 161h20v18h-20z"/>
+      <rect x="252" y="128" width="350" height="164" rx="7"/>
+      <path d="M238 152h46v36h-46zM238 232h46v36h-46z"/>
+      <path class="fine" d="M246 160h22v20h-22zM246 240h22v20h-22z"/>
+      <path d="M484 138h166v144H484z"/>
+      <path d="M494 148h98v124h-98z"/>
+      <path class="fine" d="M604 158h34v18h-34v18h34v18h-34v18h34v18h-34v14"/>
+      <path class="fine" d="M302 137h.01M318 137h.01M334 137h.01M350 137h.01M366 137h.01M382 137h.01M398 137h.01M414 137h.01M430 137h.01M446 137h.01M462 137h.01M302 283h.01M318 283h.01M334 283h.01M350 283h.01M366 283h.01M382 283h.01M398 283h.01M414 283h.01M430 283h.01M446 283h.01M462 283h.01" style="stroke-width:6"/>
+      <path d="M324 158h24v24h-24zM324 238h24v24h-24z"/><circle cx="336" cy="170" r="6"/><circle cx="336" cy="250" r="6"/>
+      <path d="M384 192h36v36h-36z"/><path class="fine" d="M391 186v6M398 186v6M406 186v6M413 186v6M391 228v6M398 228v6M406 228v6M413 228v6M378 199h6M378 206h6M378 214h6M378 221h6M420 199h6M420 206h6M420 214h6M420 221h6"/>
+      <rect class="lamp" x="442" y="162" width="16" height="16" rx="3"/>
+      <text class="here" x="248" y="118">UART</text><text x="250" y="310">USB</text><text x="322" y="196">BOOT</text><text x="326" y="230">RST</text><text x="508" y="214">ESP32-S3</text>
+    </svg>
+  </div>
+</main>
+
+<!-- ---------- The console ---------- -->
+<div id="console" hidden>
+  <div class="side">
+    <div class="brand"><svg><use href="#i-logo"/></svg>EWIDS-16</div>
+    <nav aria-label="Pages">
+      <a href="#dashboard"><svg class="icon"><use href="#i-dashboard"/></svg>Dashboard</a>
+      <a href="#events"><svg class="icon"><use href="#i-events"/></svg>Events<span class="dot" id="ongoing-dot" hidden></span></a>
+      <a href="#network"><svg class="icon"><use href="#i-network"/></svg>Network</a>
+      <a href="#device"><svg class="icon"><use href="#i-device"/></svg>Device</a>
+    </nav>
+  </div>
+
+  <main>
+    <header id="bar">
+      <div class="condition"><svg class="icon"><use id="condition-icon" href="#i-silent"/></svg><span id="condition" role="status"></span><span id="elapsed"></span></div>
+      <div id="guarded"></div>
+      <p id="message"></p>
+      <div class="tools">
+        <button class="icon-button" data-action="mute"></button>
+        <button class="icon-button" data-action="hide"></button>
+        <button class="icon-button" data-action="leave"></button>
+      </div>
+      <div id="progress" hidden></div>
+    </header>
+    <div id="notice" role="status" hidden><span id="notice-text"></span><button class="icon-button" id="notice-close" aria-label="Close this message"><svg class="icon"><use href="#i-close"/></svg></button></div>
+
+    <!-- Dashboard -->
+    <section id="dashboard-page" class="page">
+      <h1 class="unseen">Dashboard</h1>
+      <dl class="figures">
+        <div id="last"><dt>Last attack</dt><dd id="last-time"></dd><dd id="last-note"></dd></div>
+        <div><dt>Attacks, last 24 hours</dt><dd id="day-count"></dd><dd id="day-note"></dd></div>
+        <div><dt>Attacks, last 7 days</dt><dd id="week-count"></dd><dd id="week-note"></dd></div>
+        <div><dt>Time under attack, last 7 days</dt><dd id="week-time"></dd><dd id="week-longest"></dd></div>
+      </dl>
+      <section class="pane">
+        <div class="head"><h2>Last 24 hours</h2>
+          <ul class="legend" aria-label="Severity"><li class="severity high">High</li><li class="severity medium">Medium</li><li class="severity low">Low</li></ul></div>
+        <div id="timeline"><div id="hours" aria-hidden="true"></div><div id="marks" role="group" aria-label="Attacks of the last 24 hours. Use the arrow keys."></div></div>
+      </section>
+      <div class="split ruled">
+        <section class="pane live">
+          <div class="head"><h2>Anomaly level</h2><p class="reading" id="level-now"></p><div class="choices small" id="spans" role="radiogroup" aria-label="Period of the charts"></div></div>
+          <canvas id="level-chart" role="img" tabindex="0"></canvas>
+          <div class="head"><h2>Traffic</h2><p class="reading" id="traffic-now"></p></div>
+          <canvas id="traffic-chart" role="img"></canvas>
+        </section>
+        <section class="pane tall">
+          <div class="head"><h2>Device</h2><a href="#device">Details</a></div>
+          <dl class="facts">
+            <div><dt>CPU, core 0</dt><canvas id="spark-0"></canvas><dd data-fact="cpu0"></dd></div>
+            <div><dt>CPU, core 1</dt><canvas id="spark-1"></canvas><dd data-fact="cpu1"></dd></div>
+            <div><dt>Memory used</dt><div class="meter"><i id="memory-meter"></i></div><dd data-fact="memoryShare"></dd></div>
+            <div><dt>Temperature</dt><dd data-fact="temperature"></dd></div>
+            <div><dt>Running for</dt><dd data-fact="uptime"></dd></div>
+            <div><dt>Signal of the network</dt><dd data-fact="signal"></dd></div>
+          </dl>
+        </section>
+      </div>
+      <div class="split">
+        <section class="pane">
+          <div class="head"><h2>Latest attacks</h2><a href="#events">All events</a></div>
+          <table class="bleed"><thead><tr><th>Start</th><th class="narrow-off">End</th><th>Duration</th><th>Severity</th><th class="narrow-off">What was seen</th></tr></thead><tbody class="rows" id="latest"></tbody></table>
+          <p class="empty" id="latest-empty"></p>
+        </section>
+        <section class="pane">
+          <div class="head"><h2>Attacks per day</h2></div>
+          <div id="days"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Events -->
+    <section id="events-page" class="page" hidden>
+      <div class="toolbar">
+        <h1>Events</h1>
+        <div class="choices" id="periods" role="radiogroup" aria-label="Period"></div>
+        <fieldset class="checks" id="severities"><legend class="unseen">Severity</legend></fieldset>
+        <button class="button last" id="export"><svg class="icon"><use href="#i-export"/></svg>Export CSV</button>
+      </div>
+      <div class="split">
+        <div class="list">
+          <table id="event-table">
+            <thead><tr><th data-sort="id"><button>Start</button></th><th class="narrow-off">End</th><th data-sort="seconds"><button>Duration</button></th><th data-sort="severity"><button>Severity</button></th><th class="wide-only">What was seen</th></tr></thead>
+            <tbody class="rows" id="event-rows"></tbody>
+          </table>
+          <div class="foot"><span id="event-count" role="status"></span><button class="button" id="more"></button></div>
+        </div>
+        <div><aside class="details" id="details" aria-label="Details of the event"></aside></div>
+      </div>
+    </section>
+
+    <!-- Network -->
+    <section id="network-page" class="page" hidden>
+      <div class="toolbar">
+        <h1>Networks around</h1><span class="soft" id="scan-note" role="status"></span>
+        <button class="button last" id="scan"><svg class="icon"><use href="#i-scan"/></svg><span>Scan</span></button>
+      </div>
+      <div class="split">
+        <div class="list">
+          <table>
+            <thead><tr><th>Name</th><th>Signal</th><th class="number">Access points</th><th class="number">Channel</th><th class="narrow-off">Security</th></tr></thead>
+            <tbody class="rows" id="networks"></tbody>
+          </table>
+          <p class="foot" id="networks-empty"></p>
+        </div>
+        <div>
+          <section class="pane">
+            <div class="head"><h2 id="guard-title"></h2><button class="button" id="again">Learn again</button></div>
+            <p class="name" id="guard-name"></p>
+            <div id="guard"></div>
+          </section>
+          <form class="pane" id="setup" hidden>
+            <div class="head"><h2 id="setup-title"></h2></div>
+            <p class="name" id="setup-name"></p>
+            <table class="points" id="setup-points"><thead><tr><th>Signal</th><th class="number">Channel</th><th>Security</th></tr></thead><tbody></tbody></table>
+            <p class="caution" id="setup-caution" hidden></p>
+            <fieldset><legend>Learning time</legend><div class="choices" id="minutes"></div></fieldset>
+            <p class="soft">15 minutes is recommended. Use the network as usual while the device learns.</p>
+            <button class="button primary" id="protect"></button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- Device -->
+    <section id="device-page" class="page" hidden>
+      <h1 class="unseen">Device</h1>
+      <div class="histories">
+        <section class="pane"><div class="head"><h2>CPU, core 0</h2><p class="reading"><b data-fact="cpu0"></b></p></div><canvas id="cpu-0" role="img"></canvas></section>
+        <section class="pane"><div class="head"><h2>CPU, core 1</h2><p class="reading"><b data-fact="cpu1"></b></p></div><canvas id="cpu-1" role="img"></canvas></section>
+        <section class="pane"><div class="head"><h2>Memory used</h2><p class="reading"><b data-fact="memory"></b></p></div><canvas id="memory" role="img"></canvas></section>
+      </div>
+      <div class="split">
+        <div>
+          <section class="pane">
+            <div class="head"><h2>Tasks</h2></div>
+            <table><thead><tr><th>Name</th><th>Core</th><th class="number">Priority</th><th class="number">CPU since start</th><th class="number">Free stack</th></tr></thead><tbody id="tasks"></tbody></table>
+            <p class="empty" id="tasks-empty">Waiting for the device.</p>
+          </section>
+        </div>
+        <div>
+          <section class="pane">
+            <div class="head"><h2>Hardware</h2></div>
+            <dl class="facts">
+              <div><dt>Chip</dt><dd data-fact="chip"></dd></div>
+              <div><dt>Processor</dt><dd data-fact="processor"></dd></div>
+              <div><dt>Memory</dt><dd data-fact="memoryTotal"></dd></div>
+              <div><dt>Flash</dt><dd data-fact="flash"></dd></div>
+              <div><dt>Temperature</dt><dd data-fact="temperature"></dd></div>
+              <div><dt>Running for</dt><dd data-fact="uptime"></dd></div>
+              <div><dt>Firmware</dt><dd data-fact="firmware"></dd></div>
+              <div><dt>ESP-IDF</dt><dd data-fact="idf"></dd></div>
+              <div><dt>Display</dt><dd data-fact="display"></dd></div>
+              <div><dt>Buzzer</dt><dd data-fact="buzzer"></dd></div>
+              <div><dt>Alert log</dt><dd data-fact="log"></dd></div>
+            </dl>
+          </section>
+          <section class="pane">
+            <div class="head"><h2>Controls</h2></div>
+            <div class="controls">
+              <button class="button" data-action="mute"></button>
+              <button class="button" data-action="hide"></button>
+              <button class="button" data-action="leave"></button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="tip" role="tooltip" hidden></div>
+
+<script>
+"use strict";
+
+/* ====================  1. Settings and small helpers  ==================== */
+
+const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+const WINDOWS_PER_SECOND = 4;        /* the board judges the traffic four times a second */
+const QUIET = 3 * SECOND;            /* an attack is over when no line of the board has confirmed it for this time */
+const SILENT = 8 * SECOND;           /* the board stopped answering. A scan keeps it busy for 4 s */
+const LOG_STEP = 300;                /* events that are read from the log at once */
+const TABLE_STEP = 50;               /* rows that are added to the event table at once */
+const LIVE_KEPT = 3600;              /* seconds of live values that the page remembers */
+const WEAK_SIGNAL = -80;             /* dBm */
+const MINUTES = [1, 5, 10, 15];      /* learning times that can be chosen */
+const SPANS = [["2 min", 2 * MINUTE, SECOND], ["15 min", 15 * MINUTE, 5 * SECOND], ["1 h", HOUR, 20 * SECOND]];
+const PERIODS = [["24 hours", DAY], ["7 days", 7 * DAY], ["30 days", 30 * DAY], ["All", Infinity]];
+const SEVERITIES = ["high", "medium", "low"];
+const SECURITY = ["Open", "WEP", "WPA", "WPA2", "WPA/WPA2", "WPA2 Enterprise", "WPA3", "WPA2/WPA3"];
+const USB_BRIDGES = [0x10c4, 0x1a86, 0x0403, 0x303a];   /* Silicon Labs, WCH, FTDI, Espressif */
+
+/* Name in the log, short text, full sentence. The order is the number in the live lines.
+   A sentence says what was observed, and names an ordinary reason where there is one. */
+const CAUSES = [
+  ["DEAUTH RATE", "Forced disconnects", "Devices on your network were told to disconnect many times."],
+  ["MANAGEMENT MIX", "Many kinds of connection messages", "Devices joined, left or were disconnected in quick succession."],
+  ["FRAME TYPES", "Unusual connection messages", "Messages that start or end a connection came more often than usual."],
+  ["OPEN FRAMES", "Unencrypted messages", "Unencrypted data, or a disconnect order to all devices, was sent on your network."],
+  ["SEQUENCE GAPS", "Possibly forged messages", "Message numbers jumped. Forged messages do that, and so does a weak signal."],
+  ["BEACON CONTENT", "Second access point with your name", "A second access point used the name of your network, or your router changed its settings."],
+  ["AP CLOCK", "Access point restarted or replaced", "The clock of the access point jumped. It restarted, or another one took its place."],
+  ["ADDRESS COUNT", "Sudden change in devices", "The number of devices on the network changed suddenly."],
+  ["RSSI SHIFT", "Sudden change of signal", "The signal of the access point changed suddenly. It moved, or another one sent in its name."],
+  ["BEACON RHYTHM", "Irregular access point", "The access point did not announce itself in its usual rhythm."],
+  ["PACKET RHYTHM", "Unusual rhythm of traffic", "Messages did not come in the usual rhythm."],
+  ["SPECTRUM", "Unusual pattern of traffic", "The pattern of the traffic was not the usual one."],
+  ["NAV RESERVED", "Channel reserved too long", "The channel was reserved for unusually long. Other devices cannot send during that time."],
+  ["AIRTIME", "Unusual load on the channel", "The network kept the channel busy for an unusual share of the time."],
+  ["RETRIES", "Repeated connection messages", "Messages that start or end a connection had to be repeated, as it happens with interference."],
+  ["HANDSHAKES", "Unfinished connections", "Connections were started but not completed. A wrong password does that too."],
+];
+const OTHER_CAUSE = ["", "Unusual traffic", "The traffic was not the usual one."];
+
+/* The element with this id. */
+const $ = id => document.getElementById(id);
+
+/* Make an element. Text children stay text, so a hostile network name can do no harm. */
+function make(tag, properties = {}, ...children) {
+  const element = Object.assign(document.createElement(tag), properties);
+  element.append(...children);
+  return element;
+}
+
+/* Make one of the icons that are defined at the top of the page. */
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  svg.setAttribute("class", "icon");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+
+/* Change the text of an element only if it is different, so that screen readers are not disturbed. */
+function put(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
+/* Remember a small setting for the next visit. A browser may forbid that, then nothing is remembered. */
+function remember(key, value) {
+  try { localStorage.setItem("ewids16." + key, JSON.stringify(value)); } catch { /* not allowed */ }
+}
+
+/* Get a setting back that an earlier visit remembered. */
+function recall(key) {
+  try { return JSON.parse(localStorage.getItem("ewids16." + key)); } catch { return null; }
+}
+
+/* ---------- Times and numbers as text ---------- */
+
+/* Two digits, such as 07. */
+const two = n => String(n).padStart(2, "0");
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/* Time of day, such as 20:14:07. */
+function clock(ms) {
+  const d = new Date(ms);
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/* Date, such as Wed 23 Dec. The year is added when it is not the present one. */
+function date(ms) {
+  const d = new Date(ms), year = d.getFullYear();
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${year === new Date().getFullYear() ? "" : " " + year}`;
+}
+
+/* The moment when the present second began. */
+const wholeSecond = ms => Math.floor(ms / SECOND) * SECOND;
+
+/* Midnight at the start of the day, some days before or after. */
+function midnight(ms, days = 0) {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+}
+
+/* Today, Yesterday, or the date. */
+function dayName(ms) {
+  if (ms >= midnight(Date.now())) return "Today";
+  return ms >= midnight(Date.now(), -1) ? "Yesterday" : date(ms);
+}
+
+/* A length of time, such as 22 s, 1 min 07 s, 2 h 05 min or 3 d 4 h. Started seconds do not count, as on a clock. */
+function duration(seconds) {
+  if (seconds == null) return "Unknown";
+  const s = Math.floor(seconds);
+  if (seconds < 1) return "< 1 s";
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${two(s % 60)} s`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${two(Math.floor(s / 60) % 60)} min`;
+  return `${Math.floor(s / 86400)} d ${Math.floor(s / 3600) % 24} h`;
+}
+
+/* A number with separators and a fixed count of decimals, or a dash when it is not known. */
+function number(value, decimals = 0) {
+  return Number.isFinite(value) ? value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : "–";
+}
+
+/* A signal strength with a real minus sign, such as −57 dBm. */
+const dbm = rssi => `${rssi < 0 ? "−" : ""}${Math.abs(rssi)} dBm`;
+
+/* The number with its noun, such as 1 attack or 4 attacks. */
+const count = (n, noun) => `${number(n)} ${noun}${n === 1 ? "" : "s"}`;
+
+/* ====================  2. The board on the serial port  ==================== */
+
+const board = {
+  port: null, reader: null, writer: null, waiting: new Set(), leaving: false,
+
+  /* Open the port and start to read from it. */
+  async open(port) {
+    await port.open({ baudRate: 115200 });
+    this.port = port;
+    this.leaving = false;
+    /* These two lines are wired to the reset and the BOOT button. In this order the board does not restart. */
+    await port.setSignals({ requestToSend: false });
+    await port.setSignals({ dataTerminalReady: false });
+    this.writer = port.writable.getWriter();
+    this.read(port);
+  },
+
+  /* Cut the stream of bytes into lines until the port is closed or the cable is pulled. */
+  async read(port) {
+    const decoder = new TextDecoder();
+    let rest = "";
+    try {
+      while (port.readable && !this.leaving) {
+        this.reader = port.readable.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await this.reader.read();
+            if (done) return;
+            const lines = (rest + decoder.decode(value, { stream: true })).split("\n");
+            rest = lines.pop().slice(-4096);
+            for (const line of lines) receive(line.replace(/\r$/, ""));
+          }
+        } catch (error) {
+          if (error.name === "NetworkError") return;   /* the cable was pulled. After other errors reading goes on */
+        } finally { this.reader.releaseLock(); }
+      }
+    } finally { disconnected(!this.leaving); }
+  },
+
+  /* Send commands, one per line. */
+  async send(...commands) {
+    try { await this.writer?.write(new TextEncoder().encode(commands.join("\n") + "\n")); } catch { /* read() ends as well */ }
+  },
+
+  /* Send a command and wait for the first line that `accept` turns into a value. Without an answer it is null. */
+  ask(command, accept, wait) {
+    return new Promise(resolve => {
+      const question = { accept, resolve: value => { clearTimeout(question.timer); this.waiting.delete(question); resolve(value); } };
+      question.timer = setTimeout(() => question.resolve(null), wait);
+      this.waiting.add(question);
+      this.send(command);
+    });
+  },
+
+  /* Stop the live lines and let go of the port. */
+  async close() {
+    await this.send("TELEM:0");
+    this.leaving = true;
+    try { await this.reader?.cancel(); } catch { /* the port is gone already */ }
+  },
+};
+
+/* ====================  3. What the page knows, and the lines it learns it from  ==================== */
+
+/* Everything that belongs to one connection. */
+const emptyState = () => ({
+  heardAt: 0,           /* when the last line came */
+  status: null,         /* the last @STATUS line */
+  network: null,        /* the guarded network */
+  attack: null,         /* the attack that goes on now */
+  seconds: [],          /* live values, one entry per second */
+  learnedSteps: [],     /* progress of the last minute, for the remaining time */
+  device: null, health: [], tasks: null, newTasks: [],
+  log: null, events: new Map(), wanted: LOG_STEP, reading: false, readAgain: false, logProblem: "",
+  scanning: false, found: null, incoming: [], foundAt: 0,
+});
+let state = emptyState();
+
+/* What to do with a line, by the word it starts with. */
+const LINES = {
+  "@LIVE": readLive, "@STATUS": readStatus, "@NETWORK": readNetwork, "@LEARNED": readLearned,
+  "@AP": readAccessPoint, "@TASK": readTask, "@DEVICE": readDevice,
+};
+
+/* Handle one line from the board. A cut or damaged line is dropped and the page goes on. */
+function receive(line) {
+  state.heardAt = Date.now();
+  try {
+    for (const question of [...board.waiting]) {
+      const value = question.accept(line);
+      if (value != null) { question.resolve(value); break; }
+    }
+    LINES[line.match(/^@[A-Z]+/)?.[0]]?.(line);
+  } catch { /* damaged */ }
+}
+
+/* The text after the n-th comma. A network name is always the last field and may contain commas. */
+function after(line, n) {
+  let at = -1;
+  while (n--) at = line.indexOf(",", at + 1);
+  return line.slice(at + 1);
+}
+
+/* @STATUS: what the board is doing. */
+function readStatus(line) {
+  const f = line.split(",");
+  if (f.length < 12 || !["no signal", "learning", "monitoring", "no model"].includes(f[5])) return;
+  state.status = {
+    display: f[2] === "1", buzzer: f[4] === "1", doing: f[5], learned: +f[6], threshold: +f[7], thresholdText: f[7],
+    channel: +f[8], toLearn: +f[9], muted: f[10] === "1", version: f[11],
+  };
+  if (f[5] === "learning") {
+    const now = Date.now();
+    state.learnedSteps.push([now, +f[6]]);
+    state.learnedSteps = state.learnedSteps.filter(step => now - step[0] < MINUTE && step[1] <= +f[6]);
+  } else state.learnedSteps = [];
+}
+
+/* @NETWORK: the guarded network. */
+function readNetwork(line) {
+  const f = line.split(",");
+  if (f.length >= 4 && Number.isFinite(+f[2])) state.network = { channel: +f[1], rssi: +f[2], name: after(line, 3) };
+}
+
+/* @LIVE: one line for every window of a quarter of a second. The evidence for an attack is 1 or more during an alarm. */
+function readLive(line) {
+  const f = line.split(",");
+  if (f.length !== 35) return;
+  const frames = +f[4], score = +f[15], cause = +f[17], learning = f[14] === "1";
+  if (![frames, score, cause].every(Number.isFinite)) return;
+  const level = state.status?.doing === "monitoring" && !learning && Number.isFinite(+f[18]) ? +f[18] : null;
+  const alert = level != null && level >= 1;
+  if (alert) keepAttack(score, cause);
+  else if (state.attack && level != null) endAttack();
+  if (Number.isFinite(+f[13])) state.temperature = +f[13];
+  addSecond(level, frames, alert);
+}
+
+/* Add one window of a quarter of a second to the entry of its second. */
+function addSecond(level, frames, alert) {
+  const t = wholeSecond(Date.now());
+  let last = state.seconds.at(-1);
+  if (last?.t !== t) {
+    state.seconds.push(last = { t, level: null, frames: 0, windows: 0, alert: false });
+    if (state.seconds.length > LIVE_KEPT) state.seconds.shift();
+  }
+  if (level != null) last.level = Math.max(last.level ?? 0, level);
+  last.frames += frames;
+  last.windows += 1;
+  last.alert ||= alert;
+}
+
+/* A sign of an attack: begin a new one, or prolong the one that goes on. */
+function keepAttack(score, cause) {
+  const now = Date.now();
+  if (!state.attack) {
+    state.attack = { id: (state.log?.newest ?? state.events.size) + 1, start: wholeSecond(now), lastSign: now, peak: score, cause: causeOf(cause), channel: state.status?.channel };
+    setTimeout(readLog, SECOND);
+    eventsChanged();
+    showBar();            /* at once, as the clock of a page in the background is slow */
+  }
+  state.attack.lastSign = now;
+  state.attack.peak = Math.max(state.attack.peak, score);
+}
+
+/* @LEARNED: learning has ended. */
+function readLearned(line) {
+  const f = line.split(","), points = +f[8];
+  if (f.length !== 9) return;
+  if (f[1] !== "1") notify("Learning did not succeed. Place the device closer to the router and learn again.");
+  else {
+    const saved = f[5] === "1";
+    remember("learned", { threshold: f[4], time: Date.now(), security: groupOf(state.network?.name)?.points[0].security });
+    notify(saved ? `Learning finished. The network is protected now.${points > 1 ? ` It has ${points} access points.` : ""}`
+      : "Learning finished, but the device could not save the result. It is lost at the next restart.", saved);
+  }
+  board.send("STATUS");
+}
+
+/* @AP: one access point of a scan. */
+function readAccessPoint(line) {
+  const f = line.split(",");
+  if (f.length < 5 || !(+f[1] >= 1) || !Number.isFinite(+f[2])) return;
+  state.incoming.push({ channel: +f[1], rssi: +f[2], security: SECURITY[+f[3]] ?? "Other", name: after(line, 4) });
+}
+
+/* @TASK: one line for every task. The list is complete when no more lines come. */
+function readTask(line) {
+  const f = line.split(",");
+  if (f.length !== 6 || !Number.isFinite(+f[4])) return;
+  if (!state.newTasks.length) setTimeout(() => { state.tasks = state.newTasks; state.newTasks = []; showTasks(); }, 300);
+  state.newTasks.push({ name: f[1], core: +f[2] > 1 ? "Any" : f[2], priority: +f[3], cpu: +f[4], stack: +f[5] });
+}
+
+/* @DEVICE: hardware, versions, load and memory. */
+function readDevice(line) {
+  const d = JSON.parse(line.slice(8));
+  const load = Array.isArray(d.cpu) ? d.cpu.map(Number) : [];
+  state.device = { ...d, load, used: d.ram_total - d.ram_free, bootedAt: Date.now() - d.uptime_ms };
+  state.health.push({ t: Date.now(), cpu: load, used: state.device.used / 1024 });
+  if (state.health.length > 300) state.health.shift();
+  showHealth();
+}
+
+/* ====================  4. The state of the network, on top of every page  ==================== */
+
+let hideNames = recall("hideNames") === true;
+const aliases = new Map();
+
+/* The name of a network, or a stand-in while names are hidden. */
+function shownName(name) {
+  if (!hideNames) return name || "Hidden network";
+  if (!aliases.has(name)) aliases.set(name, `Network ${aliases.size + 1}`);
+  return aliases.get(name);
+}
+
+/* One word for the present situation. */
+function condition() {
+  if (!state.scanning && Date.now() - state.heardAt > SILENT) return "silent";
+  if (state.attack) return "attack";
+  return { learning: "learning", "no signal": "lost", "no model": "none" }[state.status?.doing] ?? "protected";
+}
+
+const CONDITIONS = {
+  protected: "Protected", attack: "Under attack", learning: "Learning", lost: "No signal", none: "Not set up", silent: "No answer",
+};
+
+/* The sentence that belongs to the situation. Empty when everything is fine. */
+function conditionText(now) {
+  if (now === "attack") return state.attack.cause[2];
+  if (now === "learning") return `${learnedShare()}% done, ${timeLeft()}`;
+  if (now === "lost") return "The device cannot hear the network and keeps looking for it.";
+  if (now === "none") return "Choose a network to protect.";
+  if (now === "silent") return "The device does not answer. Press RST on the board or plug it in again.";
+  return state.network?.rssi < WEAK_SIGNAL ? "Weak signal. Place the device closer to the router." : "";
+}
+
+/* How much has been learned, in percent. */
+function learnedShare() {
+  const s = state.status;
+  return Math.min(100, Math.floor(100 * s.learned / Math.max(1, s.toLearn)));
+}
+
+/* The remaining learning time, from the progress of the last minute. The share follows the clock. It stays at 100%
+   while fewer than 120 windows held a frame. */
+function timeLeft() {
+  const s = state.status, first = state.learnedSteps[0], last = state.learnedSteps.at(-1);
+  const measured = first && last[0] - first[0] > 5 * SECOND;
+  const speed = measured ? (last[1] - first[1]) / (last[0] - first[0]) * SECOND : WINDOWS_PER_SECOND;
+  if (speed <= 0) return "waiting for traffic";
+  const seconds = (s.toLearn - s.learned) / speed;
+  return seconds > 90 ? `about ${Math.round(seconds / 60)} min left` : `about ${Math.max(1, Math.round(seconds))} s left`;
+}
+
+/* Four bars for the strength of a signal. */
+function signalBars(rssi) {
+  const on = [-85, -75, -65, -55].filter(limit => rssi >= limit).length;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 18 14");
+  svg.setAttribute("class", "bars");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${on} of 4 bars`);
+  for (let i = 0; i < 4; ++i) {
+    const bar = document.createElementNS(svg.namespaceURI, "rect"), height = 5 + 3 * i;
+    for (const [key, value] of Object.entries({ x: 5 * i, y: 14 - height, width: 3, height, class: i < on ? "on" : "" })) bar.setAttribute(key, value);
+    svg.append(bar);
+  }
+  return svg;
+}
+
+/* Bring the bar on top up to date. */
+function showBar() {
+  if (!state.status) return;
+  const now = condition(), n = state.network;
+  if ($("bar").dataset.state !== now) {
+    $("bar").dataset.state = now;
+    $("condition-icon").setAttribute("href", "#i-" + now);
+    document.title = `${CONDITIONS[now]} - EWIDS-16`;
+    showTabIcon(now);
+    showNetworks();         /* its tag says Learning or Protected */
+  }
+  put("condition", CONDITIONS[now]);
+  put("elapsed", now === "attack" ? duration(attackSeconds()) : "");
+  put("message", conditionText(now));
+  $("message").hidden = !conditionText(now);
+  $("guarded").hidden = !n;
+  if (n) $("guarded").replaceChildren(make("b", {}, shownName(n.name)), signalBars(n.rssi || -99), make("span", {}, `Channel ${state.status.channel}`));
+  $("progress").hidden = now !== "learning";
+  $("progress").style.width = learnedShare() + "%";
+  $("ongoing-dot").hidden = !state.attack;
+  showActions();
+}
+
+/* Colour the icon of the browser tab, so that an attack is seen from another tab. */
+function showTabIcon(now) {
+  const colour = getComputedStyle(document.documentElement).getPropertyValue(now === "attack" ? "--attack" : "--accent");
+  const logo = $("i-logo").innerHTML.replace("#0b5cad", colour);
+  $("tab-icon").href = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26">${logo}</svg>`);
+}
+
+/* Label the buttons for the buzzer, the names and the connection. They exist in the bar and on the device page. */
+function showActions() {
+  const muted = state.status?.muted, look = {
+    mute: muted ? ["muted", "Unmute the buzzer"] : ["sound", "Mute the buzzer"],
+    hide: hideNames ? ["hidden", "Show network names"] : ["shown", "Hide network names"],
+    leave: ["unplug", "Disconnect"],
+  };
+  for (const button of document.querySelectorAll("[data-action]")) {
+    const [symbol, text] = look[button.dataset.action];
+    if (button.dataset.text === text) continue;
+    button.dataset.text = text;
+    const short = button.classList.contains("icon-button");
+    button.replaceChildren(icon(symbol), ...(short ? [] : [text]));
+    if (short) { button.title = text; button.setAttribute("aria-label", text); }
+  }
+}
+
+/* Show a message below the bar. Good news goes away by itself. */
+function notify(text, good = false) {
+  put("notice-text", text);
+  $("notice").classList.toggle("info", good);
+  $("notice").hidden = !text;
+  clearTimeout(notify.timer);
+  if (good) notify.timer = setTimeout(() => { $("notice").hidden = true; }, 8 * SECOND);
+}
+
+/* ====================  5. Events: reading the log of the board  ==================== */
+
+/* The words for a cause, from its name in the log or its number in a live line. */
+function causeOf(key) {
+  return (typeof key === "number" ? CAUSES[key] : CAUSES.find(c => c[0] === key)) ?? OTHER_CAUSE;
+}
+
+/* Turn an answer of the log into an object, if it is one of the wanted kinds. */
+function logAnswer(line, kinds) {
+  if (!line.startsWith("@EWIDS_EVT:")) return null;
+  const answer = JSON.parse(line.slice(11));
+  return kinds.includes(answer.evt) ? answer : null;
+}
+
+/* Read one record. It is asked for up to three times, as a line may be damaged or the board busy. */
+async function readRecord(id) {
+  for (let i = 0; i < 3; ++i) {
+    const r = await board.ask(`LOG:READ:${id}`, line => {
+      const a = logAnswer(line, ["LOG_RECORD", "LOG_MISSING", "LOG_BUSY"]);
+      return a?.evt === "LOG_RECORD" && a.id !== id ? null : a;
+    }, SECOND);
+    if (r?.evt === "LOG_RECORD") return toEvent(r);
+    if (r?.evt === "LOG_MISSING") return null;
+  }
+  return null;
+}
+
+/* Turn a record into an event. The board sends its start time, or the page works it out from the uptime. */
+function toEvent(r) {
+  const sameBoot = r.boot === state.log.boot, ended = Number.isFinite(r.last_ms);
+  const start = r.time > 0 ? r.time * SECOND : sameBoot ? wholeSecond(state.log.readAt - (state.log.now_ms - r.first_ms)) : null;
+  return {
+    id: r.id, start, seconds: ended ? (r.last_ms - r.first_ms) / SECOND : null, closed: r.state !== "open",
+    open: r.state === "open" && sameBoot, peak: r.peak ?? r.score, channel: r.ch, cause: causeOf(r.cause),
+  };
+}
+
+/* Read what is new in the log: first the newest events, then older ones until enough are known. */
+async function readLog() {
+  if (state.reading) { state.readAgain = true; return; }
+  const mine = state;
+  mine.reading = true;
+  const log = await board.ask("LOG:STATUS", line => logAnswer(line, ["LOG_STATUS", "LOG_UNAVAILABLE"]), 2 * SECOND);
+  mine.logProblem = log?.evt === "LOG_STATUS" ? "" : "The log of the device cannot be read.";
+  if (log?.evt === "LOG_STATUS") {
+    if (log.newest < (mine.log?.newest ?? 0)) mine.events.clear();
+    mine.log = { ...log, readAt: Date.now() };
+    await readRecords(mine);
+  }
+  mine.reading = false;
+  if (mine !== state) return;       /* the board was disconnected meanwhile */
+  eventsChanged();
+  if (mine.readAgain) { mine.readAgain = false; readLog(); }
+}
+
+/* Read the records that are missing or were not finished yet. The page fills up while this goes on. */
+async function readRecords(mine) {
+  const oldest = Math.max(1, mine.log.newest - Math.min(mine.log.slots, mine.wanted) + 1);
+  let shownAt = Date.now();
+  for (let id = mine.log.newest; id >= oldest && mine === state && board.port; --id) {
+    if (mine.events.get(id)?.closed) continue;
+    const event = await readRecord(id);
+    if (!event) continue;
+    mine.events.set(id, event);
+    if (event.open) joinAttack(event);
+    if (Date.now() - shownAt > 400) { shownAt = Date.now(); eventsChanged(); }
+  }
+}
+
+/* Connect an open record with the attack that goes on, so that it has the exact start time. */
+function joinAttack(event) {
+  if (state.attack) Object.assign(state.attack, { id: event.id, start: event.start, cause: event.cause });
+}
+
+/* The attack is over. The page shows what it saw until the final record is read from the log. */
+function endAttack() {
+  state.events.set(state.attack.id, { ...allEvents()[0], ongoing: false, closed: !state.log });
+  state.attack = null;
+  setTimeout(readLog, SECOND);
+  eventsChanged();
+}
+
+/* Seconds from the start of the attack to its last sign. */
+const attackSeconds = () => Math.max(0, state.attack.lastSign - state.attack.start) / SECOND;
+
+/* All known events, the newest first. The attack that goes on is always on top. */
+function allEvents() {
+  const a = state.attack, list = [...state.events.values()].sort((x, y) => y.id - x.id);
+  if (!a) return list;
+  const ongoing = { id: a.id, start: a.start, seconds: attackSeconds(), peak: a.peak, channel: a.channel, cause: a.cause, ongoing: true };
+  return [ongoing, ...list.filter(event => event.id !== a.id)];
+}
+
+/* The strongest moment: how many times farther from normal than the alert level. The score is ln(1 + distance squared). */
+function strength(event) {
+  const ratio = Math.sqrt(Math.expm1(event.peak) / Math.expm1(state.status?.threshold));
+  return Number.isFinite(ratio) ? ratio : null;
+}
+
+/* High: twice the alert level or more, for 10 s or longer. Medium: one of the two. Low: neither. */
+function severity(event) {
+  const signs = (strength(event) >= 2) + (event.seconds >= 10);
+  return signs === 2 ? "high" : signs === 1 ? "medium" : "low";
+}
+
+/* The severity with its coloured square. */
+function severityLabel(event) {
+  const level = severity(event);
+  return make("span", { className: "severity " + level }, level[0].toUpperCase() + level.slice(1));
+}
+
+/* The end of an event as text. */
+function endText(event) {
+  if (event.ongoing) return "Ongoing";
+  if (event.start == null || event.seconds == null) return "Unknown";
+  return clock(event.start + event.seconds * SECOND);
+}
+
+/* One row of a table of events. A click on it opens the details. */
+function eventRow(event, lastColumn) {
+  const start = event.start == null ? ["Before the restart"] : [make("span", {}, date(event.start)), clock(event.start)];
+  const row = make("tr", { onclick: () => pickEvent(event.id) },
+    make("td", {}, make("button", { className: event.start == null ? "none" : "" }, ...start)),
+    make("td", { className: "narrow-off" + (endText(event) === "Unknown" ? " none" : "") }, endText(event)),
+    make("td", { className: event.seconds == null ? "none" : "" }, duration(event.seconds)),
+    make("td", {}, severityLabel(event)),
+    make("td", { className: lastColumn }, event.cause[1]));
+  row.dataset.id = event.id;
+  if (event.ongoing) { row.classList.add("ongoing"); row.cells[2].dataset.counts = "up"; }
+  return row;
+}
+
+/* Show new events wherever they appear. */
+function eventsChanged() {
+  showFigures();
+  showTimeline();
+  showLatest();
+  showDays();
+  showEventTable();
+  showDetails();
+}
+
+/* Let the numbers of the attack that goes on count up. The severity rises once it lasts for some time. */
+function countUp() {
+  const level = severity(allEvents()[0]);
+  if (level !== state.attack.shownAs) { state.attack.shownAs = level; eventsChanged(); }
+  for (const cell of document.querySelectorAll("[data-counts]")) cell.textContent = duration(attackSeconds());
+  showFigures();
+}
+
+/* ====================  6. Dashboard  ==================== */
+
+/* Attacks that began after a moment. */
+const since = moment => allEvents().filter(event => event.start >= moment && event.start != null);
+
+/* How many attacks of each severity, such as "2 high, 1 low". Empty when there are none. */
+function severityCounts(events) {
+  const parts = SEVERITIES.map(level => [events.filter(event => severity(event) === level).length, level]).filter(part => part[0]);
+  return parts.map(part => part.join(" ")).join(", ");
+}
+
+/* The four figures at the top. A plus sign says that there may be more attacks, because the page did not read the whole log. */
+function showFigures() {
+  const now = Date.now(), events = allEvents(), day = since(now - DAY), week = since(now - 7 * DAY);
+  const known = text => state.log || events.length ? text : state.logProblem ? "–" : "…";
+  const more = (!state.log && state.logProblem) || (state.log?.newest > state.wanted && week.length === events.length) ? "+" : "";
+  const lengths = week.map(event => event.seconds ?? 0);
+  $("last").classList.toggle("now", !!state.attack);
+  put("last-time", known(lastTime(events[0])));
+  put("last-note", lastNote(events[0]));
+  put("day-count", known(number(day.length) + (day.length === events.length ? more : "")));
+  put("day-note", severityCounts(day));
+  put("week-count", known(number(week.length) + more));
+  put("week-note", severityCounts(week));
+  put("week-time", known(week.length ? duration(lengths.reduce((a, b) => a + b, 0)) + more : "0 s"));
+  put("week-longest", week.length ? `Longest ${duration(Math.max(...lengths))}` : "");
+}
+
+/* When the last attack began. */
+function lastTime(last) {
+  if (!last) return "None";
+  if (last.start == null) return "Before the restart";
+  return last.ongoing ? `Now, since ${clock(last.start)}` : `${dayName(last.start)}, ${clock(last.start)}`;
+}
+
+/* How long the last attack lasted, and how long ago it was. */
+function lastNote(last) {
+  if (!last) return state.logProblem || (state.log ? "Nothing recorded yet" : "Reading the log");
+  if (last.ongoing) return `Going on for ${duration(last.seconds)}`;
+  if (last.seconds == null) return "The device lost power during it";
+  return `Lasted ${duration(last.seconds)}${last.start == null ? "" : `, ${ago(Date.now() - last.start)}`}`;
+}
+
+/* How long ago something was, such as "3 h 05 min ago". */
+function ago(ms) {
+  if (ms < MINUTE) return "just now";
+  if (ms < HOUR) return `${Math.floor(ms / MINUTE)} min ago`;
+  return ms < 2 * DAY ? `${Math.floor(ms / HOUR)} h ${two(Math.floor(ms % HOUR / MINUTE))} min ago` : `${Math.floor(ms / DAY)} days ago`;
+}
+
+/* Every attack of the last 24 hours at its real time. */
+function showTimeline() {
+  const to = Date.now(), from = to - DAY, place = t => `${100 * (t - from) / DAY}%`;
+  const events = since(from).reverse();
+  const marks = events.map(event => {
+    const mark = make("button", { className: severity(event), tabIndex: -1, onclick: () => pickEvent(event.id) });
+    mark.style.left = `min(${place(event.start)}, 100% - 5px)`;
+    mark.style.width = `${100 * Math.min((event.seconds ?? 0) * SECOND, to - event.start) / DAY}%`;
+    mark.setAttribute("aria-label", `${clock(event.start)}, ${duration(event.seconds)}, ${severity(event)}`);
+    mark.onpointerenter = mark.onfocus = () => showTip(mark, `${clock(event.start)}, ${event.ongoing ? "ongoing" : duration(event.seconds)}\n${event.cause[1]}`);
+    mark.onpointerleave = mark.onblur = hideTip;
+    return mark;
+  });
+  if (marks.length) marks.at(-1).tabIndex = 0;
+  const nothing = make("div", { className: "nothing" }, make("span", {}, state.logProblem || "No attack in the last 24 hours"));
+  $("marks").replaceChildren(...marks, ...(marks.length || state.reading ? [] : [nothing]));
+  $("hours").replaceChildren(...hourLines(from, to, place));
+}
+
+/* The lines below the marks: every third hour, midnight with its date, the present, and the start of the board. */
+function hourLines(from, to, place) {
+  const lines = [], first = new Date(from);
+  first.setMinutes(0, 0, 0);
+  for (let t = first; t < to; t = new Date(t.getTime() + HOUR)) {
+    if (t - from < HOUR / 2 || t.getHours() % 3) continue;
+    const line = make("span", { className: t.getHours() ? "" : "date" }, make("b", {}, t.getHours() ? `${two(t.getHours())}:00` : date(t)));
+    line.style.left = place(t);
+    if (to - t < 0.8 * HOUR) line.firstChild.textContent = "";
+    lines.push(line);
+  }
+  const present = make("span", { className: "present" }, make("b", {}, "Now"));
+  present.style.right = 0;
+  lines.push(present);
+  if (state.device?.bootedAt > from) {
+    const late = state.device.bootedAt > to - DAY / 4, text = `Device started ${clock(state.device.bootedAt).slice(0, 5)}`;
+    const started = make("span", { className: late ? "started late" : "started" }, make("b", {}, text));
+    started.style.left = place(state.device.bootedAt);
+    lines.push(started);
+  }
+  return lines;
+}
+
+/* Move between the marks of the timeline with the arrow keys. */
+function moveOnTimeline(event) {
+  const step = { ArrowLeft: "previousElementSibling", ArrowRight: "nextElementSibling" }[event.key];
+  const next = step && document.activeElement[step];
+  if (!next) return;
+  document.activeElement.tabIndex = -1;
+  next.tabIndex = 0;
+  next.focus();
+}
+
+/* Show a small text above an element. */
+function showTip(element, text) {
+  const box = element.getBoundingClientRect(), tip = $("tip");
+  tip.textContent = text;
+  tip.hidden = false;
+  tip.style.left = `${Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, box.left + box.width / 2 - tip.offsetWidth / 2))}px`;
+  tip.style.top = `${Math.max(8, box.top - tip.offsetHeight - 6)}px`;
+}
+
+/* Take the small text away. */
+function hideTip() { $("tip").hidden = true; }
+
+/* The newest events. */
+function showLatest() {
+  const events = allEvents().slice(0, 6);
+  $("latest").replaceChildren(...events.map(event => eventRow(event, "narrow-off")));
+  $("latest").parentElement.hidden = !events.length;
+  put("latest-empty", events.length ? "" : state.reading ? "Reading the log." : state.logProblem || "No attack recorded yet.");
+  $("latest-empty").hidden = events.length > 0;
+}
+
+/* One column for each of the last seven days, made of the severities. */
+function showDays() {
+  const now = Date.now(), days = [-6, -5, -4, -3, -2, -1, 0].map(n => [midnight(now, n), midnight(now, n + 1)]);
+  const events = days.map(([from, to]) => allEvents().filter(event => event.start != null && event.start >= from && event.start < to));
+  const most = Math.max(4, ...events.map(list => list.length));
+  $("days").replaceChildren(...days.map(([from], i) => {
+    const column = make("div", {}, make("b", {}, state.log ? String(events[i].length) : "–"));
+    for (const level of SEVERITIES) {
+      const n = events[i].filter(event => severity(event) === level).length;
+      if (!n) continue;
+      const part = make("i", { className: level });
+      part.style.height = `${138 * n / most}px`;
+      column.append(part);
+    }
+    column.append(make("em", {}, i === 6 ? "Today" : WEEKDAYS[new Date(from).getDay()]));
+    return column;
+  }));
+}
+
+/* ---------- Charts ---------- */
+
+/* The value of a colour that is defined at the top of the styles. */
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const live = { span: 0, pointer: null };
+
+/* Why the level can be missing. The text stands in the empty chart. */
+const LEVEL_NOTES = {
+  learning: "The level appears when learning is finished", none: "No network is protected yet",
+  lost: "No signal from the network", silent: "No answer from the device",
+};
+
+/* Put seconds together into steps: the highest level, the mean traffic, and whether there was an alert. */
+function steps(from, step) {
+  const groups = new Map();
+  for (const s of state.seconds) {
+    if (s.t < from) continue;
+    const t = Math.floor(s.t / step) * step, g = groups.get(t) ?? { t, level: null, frames: 0, windows: 0, alert: false };
+    if (s.level != null) g.level = Math.max(g.level ?? 0, s.level);
+    g.frames += s.frames;
+    g.windows += s.windows;
+    g.alert ||= s.alert;
+    groups.set(t, g);
+  }
+  return [...groups.values()].map(g => ({ ...g, rate: g.frames / g.windows * WINDOWS_PER_SECOND }));
+}
+
+/* The two live charts. They share the time axis, and the pointer shows the same moment in both. */
+function showLive() {
+  const [, span, step] = SPANS[live.span];
+  const to = Math.floor(Date.now() / step) * step, from = to - span;
+  const points = steps(from, step).filter(p => p.t < to), shared = { from, to, step, points, bands: points.filter(p => p.alert) };
+  const at = from + live.pointer * span, distance = p => Math.abs(p.t + step / 2 - at);
+  const picked = live.pointer == null || !points.length ? null : points.reduce((best, p) => distance(p) < distance(best) ? p : best);
+  const top = Math.max(1.25, Math.min(2, 1.1 * Math.max(...points.map(p => p.level ?? 0)))), most = niceTop(Math.max(...points.map(p => p.rate)));
+  drawChart($("level-chart"), {
+    ...shared, value: p => p.level, top, ticks: top > 1.5 ? [0, .5, 1, 1.5, 2] : [0, .5, 1], label: v => `${100 * v}%`,
+    limit: 1, at: picked?.t, note: LEVEL_NOTES[condition()],
+  });
+  drawChart($("traffic-chart"), {
+    ...shared, value: p => p.rate, top: most, ticks: [0, most / 2, most], label: v => number(v), columns: true, times: true, at: picked?.t,
+  });
+  const newest = points.at(-1), fresh = newest?.t > Date.now() - 2 * step - 3 * SECOND;
+  showReadings(picked ?? (fresh ? newest : null), picked);
+}
+
+/* The values next to the titles of the charts: the present ones, or those below the pointer. */
+function showReadings(p, picked) {
+  const time = picked ? `${clock(p.t)}  ` : "";
+  const level = p?.level == null ? "–" : `${number(100 * p.level)}%`, rate = p ? number(p.rate) : "–";
+  $("level-now").replaceChildren(...(p?.level == null ? [] : [time, make("b", {}, level), " of the alert level"]));
+  $("traffic-now").replaceChildren(time, make("b", {}, rate), " frames per second");
+  $("level-chart").setAttribute("aria-label", `Anomaly level, now ${level} of the alert level`);
+  $("traffic-chart").setAttribute("aria-label", `Traffic, now ${rate} frames per second`);
+}
+
+/* A round number just above a value, for the top of an axis. */
+function niceTop(value) {
+  if (!(value > 10)) return 10;
+  const unit = 10 ** Math.floor(Math.log10(value));
+  return unit * [1, 2, 3, 4, 5, 6, 8, 10].find(n => n * unit >= value);
+}
+
+/* A distance between time labels that leaves enough room for them. */
+function timeStep(span, width) {
+  return [10 * SECOND, 30 * SECOND, MINUTE, 2 * MINUTE, 3 * MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE, HOUR].find(step => span / step <= width / 84) ?? HOUR;
+}
+
+/* Draw values over time, as a line or as columns.
+   o: from, to, step, points, value(point), top, ticks, label(tick), limit, columns, times, bands, at, note */
+function drawChart(canvas, o) {
+  const width = canvas.clientWidth, height = canvas.clientHeight, ratio = devicePixelRatio || 1;
+  if (!width) return;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const c = canvas.getContext("2d"), font = getComputedStyle(document.body).fontFamily;
+  const left = o.ticks ? 46 : 1, right = width - 1, top = o.ticks ? 10 : 2, base = height - (o.times ? 22 : o.ticks ? 8 : 2);
+  const x = t => left + (right - left) * (t - o.from) / (o.to - o.from), y = v => base - (base - top) * Math.min(v, o.top) / o.top;
+  c.scale(ratio, ratio);
+  c.font = "12px " + font;
+  c.textBaseline = "middle";
+  for (const p of o.bands ?? []) { c.fillStyle = css("--attack-soft"); c.fillRect(x(p.t), top, x(p.t + o.step) - x(p.t) + .5, base - top); }
+  drawGrid(c, o, { left, right, top, base, height, x, y });
+  c.save();
+  c.beginPath();
+  c.rect(left, 0, right - left, base + 1);
+  c.clip();
+  if (o.columns) drawColumns(c, o, x, y, base); else drawLine(c, o, x, y, base, right);
+  c.restore();
+  if (o.at != null) { c.fillStyle = css("--soft"); c.fillRect(Math.round(x(o.at + o.step / 2)), top, 1, base - top); }
+  if (!o.note) return;
+  c.textAlign = "center";
+  c.font = "14px " + font;
+  const middle = (left + right) / 2, half = c.measureText(o.note).width / 2 + 12;
+  c.fillStyle = "#fff";
+  c.fillRect(middle - half, (top + base) / 2 - 13, 2 * half, 26);
+  c.fillStyle = css("--soft");
+  c.fillText(o.note, middle, (top + base) / 2);
+}
+
+/* The horizontal lines with their numbers, the time labels, and the dashed alert level. */
+function drawGrid(c, o, { left, right, top, base, height, x, y }) {
+  c.textAlign = "right";
+  for (const tick of o.ticks ?? []) {
+    if (tick > o.top) continue;
+    c.fillStyle = css(tick ? "--line" : "--edge");
+    c.fillRect(left, Math.round(y(tick)), right - left, 1);
+    c.fillStyle = css("--soft");
+    c.fillText(o.label(tick), left - 8, y(tick));
+  }
+  if (o.times) {
+    const step = timeStep(o.to - o.from, right - left);
+    c.textAlign = "center";
+    for (let t = Math.ceil(o.from / step) * step; t <= o.to; t += step) {
+      if (x(t) < left + 24 || x(t) > right - 24) continue;
+      c.fillText(step < MINUTE ? clock(t) : clock(t).slice(0, 5), x(t), height - 8);
+    }
+  }
+  if (o.limit) {
+    c.strokeStyle = css("--soft");
+    c.lineWidth = 1.5;
+    c.setLineDash([6, 4]);
+    c.beginPath(); c.moveTo(left, y(o.limit)); c.lineTo(right, y(o.limit)); c.stroke();
+    c.setLineDash([]);
+    c.textAlign = "left";
+    c.fillText("Alert level", left + 6, y(o.limit) - 10);
+  }
+}
+
+/* The values as a line. Without a limit it has a pale area, with a limit the part above it is red. */
+function drawLine(c, o, x, y, base, right) {
+  const line = new Path2D(), area = new Path2D();
+  let last = null;
+  for (const p of o.points) {
+    const v = o.value(p), px = x(p.t + o.step / 2);
+    if (!Number.isFinite(v)) { last = null; continue; }
+    if (last && p.t - last.t <= 3 * o.step) {
+      line.lineTo(px, y(v));
+      area.moveTo(last.px, base); area.lineTo(last.px, y(last.v)); area.lineTo(px, y(v)); area.lineTo(px, base);
+    } else line.moveTo(px, y(v));
+    last = { t: p.t, px, v };
+  }
+  const edge = o.limit ? y(o.limit) : 0;
+  c.lineWidth = o.ticks ? 2 : 1.5;
+  c.lineJoin = c.lineCap = "round";
+  for (const [from, to, colour] of [[edge, base + 1, "--accent"], [-1, edge, "--attack"]]) {
+    c.save();
+    c.beginPath(); c.rect(0, from, right + 1, to - from); c.clip();
+    c.fillStyle = c.strokeStyle = css(colour);
+    if (!o.limit) { c.globalAlpha = .1; c.fill(area); c.globalAlpha = 1; }
+    c.stroke(line);
+    c.restore();
+  }
+}
+
+/* The values as thin columns. */
+function drawColumns(c, o, x, y, base) {
+  c.fillStyle = css("--accent-pale");
+  for (const p of o.points) {
+    const width = x(p.t + o.step) - x(p.t);
+    c.fillRect(x(p.t), y(o.value(p)), Math.max(1, width - Math.min(2, width / 3)), base - y(o.value(p)));
+  }
+}
+
+/* Follow the pointer on the live charts. */
+function pointAt(event) {
+  const box = event.currentTarget.getBoundingClientRect();
+  live.pointer = Math.max(0, Math.min(1, (event.clientX - box.left - 46) / (box.width - 47)));
+  showLive();
+}
+
+/* Move the pointer of the live charts with the arrow keys. */
+function pointWithKeys(event) {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!step) return;
+  const [, span, size] = SPANS[live.span];
+  live.pointer = Math.max(0, Math.min(1, (live.pointer ?? 1) + step * size / span));
+  showLive();
+}
+
+/* Forget the pointer, so that the charts show the present again. */
+function pointNowhere() { live.pointer = null; showLive(); }
+
+/* ====================  7. Events page  ==================== */
+
+const view = { period: 1, hidden: new Set(), sort: "id", down: true, rows: TABLE_STEP, chosen: null };
+
+/* The events that pass the filters, in the chosen order. */
+function filteredEvents() {
+  const span = PERIODS[view.period][1], from = Date.now() - span;
+  const list = allEvents().filter(event => !view.hidden.has(severity(event)) && (span === Infinity || (event.start != null && event.start >= from)));
+  const key = { id: event => event.id, seconds: event => event.seconds ?? -1, severity: event => -SEVERITIES.indexOf(severity(event)) }[view.sort];
+  list.sort((a, b) => (b.ongoing ? 1 : 0) - (a.ongoing ? 1 : 0) || (view.down ? key(b) - key(a) : key(a) - key(b)) || b.id - a.id);
+  return list;
+}
+
+/* The table with its count, its empty text and the button for more. */
+function showEventTable() {
+  const list = filteredEvents(), all = allEvents().length, chosen = chosenEvent(list);
+  const focused = document.activeElement?.closest?.("#event-rows tr")?.dataset.id;
+  $("event-rows").replaceChildren(...list.slice(0, view.rows).map(event => {
+    const row = eventRow(event, "wide-only");
+    row.classList.toggle("chosen", event.id === chosen?.id);
+    return row;
+  }));
+  if (focused) document.querySelector(`#event-rows [data-id="${focused}"] button`)?.focus({ preventScroll: true });
+  for (const head of document.querySelectorAll("#event-table [data-sort]")) {
+    if (head.dataset.sort === view.sort) head.setAttribute("aria-sort", view.down ? "descending" : "ascending"); else head.removeAttribute("aria-sort");
+  }
+  const unread = Math.min(state.log?.newest ?? 0, state.log?.slots ?? 0) > state.wanted;
+  put("event-count", eventCountText(list.length, all));
+  const action = list.length > view.rows ? `Show ${Math.min(TABLE_STEP, list.length - view.rows)} more`
+    : !list.length && all ? "Show all events" : unread && !state.reading ? "Read older events" : "";
+  put("more", action);
+  $("more").hidden = !action;
+  $("export").disabled = !list.length;
+}
+
+/* The line below the table. */
+function eventCountText(shown, all) {
+  if (state.reading) return `Reading the log, ${number(all)} of ${number(Math.min(state.log?.newest ?? 0, state.wanted))}`;
+  if (!all) return state.logProblem || "No attack recorded yet. Every attack will be listed here with its exact time.";
+  if (!shown) return `None of the ${count(all, "event")} matches these filters.`;
+  const undated = view.period < 3 ? allEvents().filter(event => event.start == null).length : 0;
+  const parts = [`${number(shown)} of ${count(all, "event")}`];
+  if (undated) parts.push(`${number(undated)} without a known time ${undated === 1 ? "is" : "are"} under All`);
+  if (state.log?.newest > state.wanted) parts.push(`The log has ${number(state.log.newest)}`);
+  return parts.join(". ") + (parts.length > 1 ? "." : "");
+}
+
+/* The event whose details are shown: the one that was clicked, or else the first in the list. */
+function chosenEvent(list = filteredEvents()) {
+  return allEvents().find(event => event.id === view.chosen) ?? list[0];
+}
+
+/* Open the details of an event, from any page. */
+function pickEvent(id) {
+  view.chosen = id;
+  hideTip();
+  if (!filteredEvents().some(event => event.id === id)) { view.period = 3; view.hidden.clear(); showFilters(); }
+  const place = filteredEvents().findIndex(event => event.id === id);
+  view.rows = Math.max(view.rows, place + 1);
+  location.hash = "events";
+  showEventTable();
+  showDetails();
+  showChosenRow();
+}
+
+/* Scroll to the row of the chosen event and put the keyboard focus on it. */
+function showChosenRow() {
+  const row = document.querySelector("#event-rows .chosen");
+  if (view.chosen == null || !row) return;
+  row.scrollIntoView({ block: "nearest" });
+  row.querySelector("button").focus({ preventScroll: true });
+}
+
+/* The panel with everything that is known about one event. */
+function showDetails() {
+  const event = chosenEvent(), box = $("details");
+  box.classList.toggle("picked", view.chosen != null && event != null);
+  if (!event) { box.replaceChildren(); return; }
+  const ratio = strength(event), end = event.start != null && event.seconds != null ? event.start + event.seconds * SECOND : null;
+  const facts = [
+    ["Start", event.start == null ? "Before the restart" : `${date(event.start)}, ${clock(event.start)}`],
+    ["End", event.ongoing ? "Ongoing" : end == null ? "Unknown" : `${date(end)}, ${clock(end)}`],
+    ["Duration", duration(event.seconds)],
+    ["Severity", severityLabel(event)],
+    ["Strength", ratio == null ? "–" : `${event.seconds == null ? "At least " : ""}${number(ratio, 1)} times the alert level`],
+    ["Channel", event.channel ?? "–"],
+  ];
+  const list = make("dl", { className: "facts" }, ...facts.map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value))));
+  if (event.ongoing) list.children[2].lastChild.dataset.counts = "up";
+  const close = make("button", { className: "icon-button", onclick: closeDetails }, icon("close"));
+  close.setAttribute("aria-label", "Close the details");
+  box.replaceChildren(make("div", { className: "head" }, make("h2", {}, `Event ${event.id}`), close), make("p", { className: "say" }, event.cause[2]), list);
+  if (event.seconds == null && !event.ongoing) box.append(make("p", { className: "soft" }, "The device lost power during this event."));
+}
+
+/* Close the details on a narrow window and give the focus back to the row. */
+function closeDetails() {
+  const row = document.querySelector("#event-rows .chosen button");
+  view.chosen = null;
+  showDetails();
+  row?.focus();
+}
+
+/* Set the filter buttons to the present filters. */
+function showFilters() {
+  $("periods").querySelectorAll("input").forEach((input, i) => { input.checked = i === view.period; });
+  for (const input of $("severities").querySelectorAll("input")) input.checked = !view.hidden.has(input.value);
+}
+
+/* A date and time that a spreadsheet understands. */
+function sheetTime(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${clock(ms)}`;
+}
+
+/* Save the events of the table as a file for a spreadsheet. */
+function exportEvents() {
+  const rows = filteredEvents().map(event => {
+    const end = event.start != null && event.seconds != null && !event.ongoing ? sheetTime(event.start + event.seconds * SECOND) : "";
+    const start = event.start == null ? "" : sheetTime(event.start);
+    return [event.id, start, end, event.seconds?.toFixed(1) ?? "", severity(event), strength(event)?.toFixed(2) ?? "", event.channel ?? "", event.cause[2]];
+  });
+  const text = [["Event", "Start", "End", "Duration (s)", "Severity", "Strength (times the alert level)", "Channel", "What was seen"], ...rows]
+    .map(row => row.map(cell => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\r\n");
+  const href = URL.createObjectURL(new Blob(["\ufeff", text], { type: "text/csv" }));
+  const link = make("a", { href, download: `ewids-16-events-${sheetTime(Date.now()).slice(0, 10)}.csv` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), SECOND);
+}
+
+/* The button below the table: more rows, no filters, or older records. */
+function showMore() {
+  const list = filteredEvents();
+  if (list.length > view.rows) view.rows += TABLE_STEP;
+  else if (!list.length) { view.period = 3; view.hidden.clear(); showFilters(); } else { state.wanted += LOG_STEP; readLog(); }
+  showEventTable();
+  showDetails();
+}
+
+/* ====================  8. Network page  ==================== */
+
+let chosenName = null;
+
+/* Put access points with the same name together, the strongest first. */
+function groups() {
+  const byName = new Map();
+  for (const point of [...state.found ?? []].sort((a, b) => b.rssi - a.rssi)) byName.set(point.name, [...byName.get(point.name) ?? [], point]);
+  return [...byName].map(([name, points]) => ({ name, points }));
+}
+
+/* The access points of one name. */
+const groupOf = name => groups().find(group => group.name === name);
+
+/* The different values of a property within a group. */
+const different = (group, key) => [...new Set(group.points.map(point => point[key]))];
+
+/* The channels of a group as text. */
+const channelText = group => different(group, "channel").sort((a, b) => a - b).join(", ");
+
+/* The kinds of security of a group as text. */
+const securityText = group => different(group, "security").join(", ");
+
+/* A name can be sent back to the board only if it arrived undamaged and has no control characters. */
+const canProtect = name => name !== "" && !/[\u0000-\u001f\u007f\ufffd]/.test(name);
+
+/* Ask the board for the networks around it. */
+async function scan() {
+  if (state.scanning) return;
+  const mine = state;
+  mine.scanning = true;
+  mine.incoming = [];
+  showNetworkPage();   /* no other network can be chosen before the list is complete */
+  const done = await board.ask("SCAN", line => line.startsWith("@SCAN,") || null, 9 * SECOND);
+  mine.scanning = false;
+  mine.heardAt = Date.now();
+  if (done) { mine.found = mine.incoming; mine.foundAt = Date.now(); } else notify("The scan did not finish. Scan again.");
+  if (mine === state) showNetworkPage();
+}
+
+/* Everything on the network page. */
+function showNetworkPage() {
+  showNetworks();
+  showGuard();
+  showSetup();
+}
+
+/* The list of networks, one row per name. */
+function showNetworks() {
+  const list = groups();
+  $("scan").disabled = state.scanning;
+  $("scan").lastElementChild.textContent = state.scanning ? "Scanning" : "Scan";
+  put("scan-note", state.scanning ? "This takes about 4 seconds." : state.found ? `${count(list.length, "network")} at ${clock(state.foundAt)}` : "");
+  $("networks").replaceChildren(...list.map(networkRow));
+  put("networks-empty", list.length ? "" : state.scanning ? "Looking for networks."
+    : state.found ? "No network was heard. Place the device closer to the router and scan again."
+    : "Press Scan to see the networks around the device.");
+  $("networks").parentElement.hidden = !list.length;
+}
+
+/* Choose a network in the list. The keyboard focus stays on its row. */
+function chooseNetwork(name) {
+  chosenName = name;
+  showNetworkPage();
+  document.querySelector("#networks .chosen button")?.focus({ preventScroll: true });
+}
+
+/* One row of the list of networks. */
+function networkRow(group) {
+  const best = group.points[0], mixed = different(group, "security").length > 1, spread = different(group, "channel").length > 1;
+  const learning = condition() === "learning", tag = make("span", { className: learning ? "tag learning" : "tag" }, learning ? "Learning" : "Protected");
+  const row = make("tr", { className: group.name === chosenName ? "chosen" : "", onclick: () => chooseNetwork(group.name) },
+    make("td", {}, make("button", {}, shownName(group.name)), ...(group.name === state.network?.name ? [tag] : [])),
+    make("td", {}, signalBars(best.rssi), ` ${dbm(best.rssi)}`),
+    make("td", { className: "number" }, String(group.points.length)),
+    make("td", { className: "number" + (spread ? " warn" : "") }, channelText(group)),
+    make("td", { className: "narrow-off" + (mixed ? " warn" : "") }, securityText(group)));
+  row.cells[0].firstChild.style.whiteSpace = "normal";
+  return row;
+}
+
+/* The protected network, or the progress while it is learned. It is renewed every second, so it holds no button. */
+function showGuard() {
+  const n = state.network, now = condition(), box = $("guard"), none = !n || now === "none";
+  put("guard-title", none ? "No network is protected" : now === "learning" ? "Learning" : "Protected network");
+  put("guard-name", none ? "" : shownName(n.name));
+  $("again").hidden = none || now === "learning" || chosenName === n.name;
+  if (none) {
+    box.replaceChildren(make("p", { className: "soft" }, "Choose one in the list. The device learns its normal traffic and then watches it."));
+    return;
+  }
+  const mine = groupOf(n.name), point = mine?.points.find(p => p.channel === state.status.channel);
+  const learned = recall("learned"), known = learned?.threshold === state.status.thresholdText ? learned : null;
+  const facts = [
+    ["Signal", make("span", {}, signalBars(n.rssi || -99), n.rssi ? ` ${dbm(n.rssi)}` : " Unknown")],
+    ["Channel", String(state.status.channel)],
+    ["Security", point?.security ?? known?.security ?? "Scan to see it"],
+  ];
+  if (mine) facts.push(["Access points with this name", String(mine.points.length)]);
+  if (now !== "learning") facts.push(["Learned", known ? `${date(known.time)}, ${clock(known.time).slice(0, 5)}` : "Not known"]);
+  box.replaceChildren(...(now === "learning" ? learningProgress() : []),
+    make("dl", { className: "facts" }, ...facts.map(([name, value]) => make("div", {}, make("dt", {}, name), make("dd", {}, value)))));
+}
+
+/* How far learning has come. */
+function learningProgress() {
+  const bar = make("i"), meter = make("div", { className: "meter" }, bar);
+  bar.style.width = learnedShare() + "%";
+  return [make("div", { className: "learned" }, make("b", {}, `${learnedShare()}%`), make("span", { className: "soft" }, timeLeft())), meter,
+    make("p", { className: "soft", style: "margin: 10px 0 6px" }, "Use the network as usual.")];
+}
+
+/* The form that protects the chosen network. */
+function showSetup() {
+  const guarded = state.network?.name, again = chosenName === guarded;
+  const group = groupOf(chosenName) ?? (again && guarded != null ? { name: guarded, points: [] } : null);
+  $("setup").hidden = !group || (again && condition() === "learning");
+  if (!group) return;
+  const risk = riskText(group), usable = canProtect(group.name);
+  put("setup-title", again ? "Learn again" : "Protect this network");
+  put("setup-name", again ? "" : shownName(group.name));
+  $("setup-points").hidden = group.points.length < 2;
+  $("setup-points").tBodies[0].replaceChildren(...group.points.map(point => make("tr", {},
+    make("td", {}, signalBars(point.rssi), ` ${dbm(point.rssi)}`), make("td", { className: "number" }, String(point.channel)), make("td", {}, point.security))));
+  put("setup-caution", usable ? risk : "This name cannot be protected, because it is hidden or has characters that cannot be sent.");
+  $("setup-caution").hidden = usable && !risk;
+  $("protect").disabled = !usable || state.scanning || $("protect").classList.contains("busy");
+  if (!$("protect").classList.contains("busy")) put("protect", again ? "Learn again" : risk ? "Protect it anyway" : "Protect");
+}
+
+/* A warning when the same name is used in different ways. One of the access points may be a copy. */
+function riskText(group) {
+  const channels = different(group, "channel").length > 1, security = different(group, "security").length > 1;
+  if (!channels && !security) return "";
+  const how = [channels && `on channels ${channelText(group).replace(/, (\d+)$/, " and $1")}`, security && "with different security"].filter(Boolean).join(" and ");
+  return `${group.points.length} access points use this name ${how}. If they are not all yours, one may be a copy. `
+    + `The device learns the strongest one, on channel ${group.points[0].channel}.`;
+}
+
+/* Send the chosen network to the board, which then starts to learn it. */
+async function protect(event) {
+  event.preventDefault();
+  const minutes = $("minutes").querySelector(":checked").value, name = chosenName, button = $("protect"), mine = state;
+  button.classList.add("busy");
+  button.disabled = mine.scanning = true;
+  put("protect", "Looking for the network");
+  const command = name === state.network?.name ? `LEARN:${minutes}` : `PROTECT:${minutes}:${name}`;
+  const answer = await board.ask(command, line => line.match(/^\[EWIDS\] (Learning for|Network not found|Not enough memory)/)?.[1] ?? null, 12 * SECOND);
+  button.classList.remove("busy");
+  mine.scanning = false;
+  mine.heardAt = Date.now();
+  if (mine !== state) return;
+  if (answer === "Learning for") { chosenName = null; mine.seconds = []; notify(""); }
+  else notify(answer === "Network not found" ? "The network was not heard. Place the device closer to the router and try again." : "Learning did not start. Try again.");
+  await board.send("STATUS");
+  setTimeout(() => { refresh(); showNetworkPage(); }, 300);
+}
+
+/* ====================  9. Device page  ==================== */
+
+/* Every fact about the board, by the name that the page uses for it. */
+function facts() {
+  const d = state.device, s = state.status, temperature = d?.temperature ?? state.temperature, kb = bytes => `${number(bytes / 1024)} KB`;
+  return {
+    cpu0: d ? `${number(d.load[0], 1)}%` : "–", cpu1: d ? `${number(d.load[1], 1)}%` : "–",
+    memoryShare: d ? `${number(100 * d.used / d.ram_total)}%` : "–", memory: d ? `${number(d.used / 1024)} of ${kb(d.ram_total)}` : "–",
+    memoryTotal: d ? `${kb(d.ram_total)}, at least ${kb(d.ram_min)} free` : "–",
+    temperature: `${number(temperature, 1)} °C`, uptime: d ? duration((Date.now() - d.bootedAt) / SECOND) : "–",
+    chip: d ? `${d.chip}, revision ${Math.floor(d.revision / 100)}.${d.revision % 100}` : "ESP32-S3",
+    processor: d ? `${d.cores} cores, ${d.mhz} MHz` : "–", flash: d ? `${number(d.flash_kb / 1024)} MB` : "–",
+    firmware: d ? `${d.version}, build ${d.build}` : s?.version ?? "–", idf: d?.idf ?? "–",
+    display: s?.display ? "Connected" : "Not found", buzzer: !s?.buzzer ? "Not found" : s.muted ? "Muted" : "On",
+    log: state.log ? `${number(state.log.newest)} of ${number(state.log.slots)} entries` : "–",
+    signal: state.network?.rssi ? dbm(state.network.rssi) : "–",
+  };
+}
+
+/* Write the facts into the page, on the dashboard and on the device page. */
+function showFacts() {
+  const all = facts();
+  for (const element of document.querySelectorAll("[data-fact]")) {
+    const text = all[element.dataset.fact];
+    if (element.textContent !== text) element.textContent = text;
+  }
+  $("memory-meter").style.width = state.device ? `${100 * state.device.used / state.device.ram_total}%` : 0;
+}
+
+/* The history of the load of both cores and of the memory, up to ten minutes. */
+function showHealth() {
+  const points = state.health, to = Date.now(), from = Math.max(to - 10 * MINUTE, Math.min(points[0]?.t ?? to, to - MINUTE));
+  const shared = { from, to, step: 2 * SECOND, points };
+  for (const core of [0, 1]) {
+    const value = p => p.cpu[core], top = [5, 10, 20, 50, 100].find(limit => points.every(p => !(value(p) > limit))) ?? 100;
+    drawChart($("spark-" + core), { ...shared, value, top });
+    drawChart($("cpu-" + core), { ...shared, value, top, ticks: [0, top / 2, top], label: v => `${v}%`, times: true });
+    $("cpu-" + core).setAttribute("aria-label", `Load of core ${core}`);
+  }
+  const total = (state.device?.ram_total ?? 0) / 1024;
+  drawChart($("memory"), { ...shared, value: p => p.used, top: total, ticks: [0, total / 2, total], label: v => number(v), times: true });
+  $("memory").setAttribute("aria-label", "Memory used, in KB");
+}
+
+/* The running tasks, the busiest first and the idle tasks at the end. */
+function showTasks() {
+  const idle = task => /^IDLE/.test(task.name), list = [...state.tasks].sort((a, b) => idle(a) - idle(b) || b.cpu - a.cpu);
+  $("tasks-empty").hidden = list.length > 0;
+  $("tasks").replaceChildren(...list.map(task => {
+    const name = idle(task) ? `${task.name} (idle)` : task.name, numbers = [String(task.priority), `${number(task.cpu, 2)}%`, `${number(task.stack)} B`];
+    return make("tr", {}, make("td", {}, name), make("td", {}, task.core), ...numbers.map(text => make("td", { className: "number" }, text)));
+  }));
+}
+
+/* ====================  10. Connecting, pages and the clock of the page  ==================== */
+
+const PAGES = ["dashboard", "events", "network", "device"];
+let ticks = 0, timer;
+
+/* The page that the address names. */
+const page = () => PAGES.find(name => location.hash === "#" + name) ?? "dashboard";
+
+/* Show the page that the address names. */
+function showPage() {
+  for (const name of PAGES) {
+    $(name + "-page").hidden = name !== page();
+    const link = document.querySelector(`nav [href="#${name}"]`);
+    if (name === page()) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  }
+  hideTip();
+  scrollTo(0, 0);
+  if (page() === "events") showChosenRow();
+  if (board.port) { if (page() === "device") board.send("TASKS"); refresh(); showHealth(); }
+}
+
+/* Bring what is visible up to date. */
+function refresh() {
+  if (!state.status) return;
+  showBar();
+  showFacts();
+  if (page() === "dashboard") showLive();
+  if (page() === "network") { showGuard(); showSetup(); }
+}
+
+/* Once a second: ask the board for its state, end an attack that is over, refresh the page. */
+function tick() {
+  ++ticks;
+  if (!state.scanning) board.send("STATUS", ...(ticks % 2 ? ["DEVICE"] : []), ...(ticks % 5 === 0 && page() === "device" ? ["TASKS"] : []));
+  if (state.attack && Date.now() - state.attack.lastSign > QUIET) endAttack();
+  if (state.attack) countUp();
+  const quiet = Date.now() - (state.seconds.at(-1)?.t ?? 0) > 5 * SECOND;
+  if (ticks % 5 === 0 && quiet && !state.scanning) { greet(); readLog(); }   /* the board has restarted */
+  if (ticks % 60 === 0) { readLog(); if (!$("marks").contains(document.activeElement)) showTimeline(); }
+  refresh();
+}
+
+/* Switch the live lines on and set the clock of the board. */
+function greet() { board.send("TELEM:1", `TIME:${Math.round(Date.now() / SECOND)}`); }
+
+/* Wait for the first answer of the board: 3 s, or longer if it speaks but is still busy with its start. */
+async function firstAnswer() {
+  const began = Date.now();
+  while (Date.now() - began < (state.heardAt ? 9 : 3) * SECOND) {
+    if (await board.ask("\nSTATUS", line => line.startsWith("@STATUS,EWIDS-16,") || null, SECOND)) return true;
+    if (!board.port) return false;
+  }
+  return false;
+}
+
+/* Open the port, check that EWIDS-16 answers, and show the console. */
+async function connect(port) {
+  $("connect").disabled = true;
+  $("welcome").classList.add("busy");
+  put("connect", "Connecting");
+  put("problem", "");
+  state = emptyState();
+  let problem = "";
+  try {
+    await board.open(port);
+    if (!await firstAnswer()) { problem = "No answer from this port. Choose another port, or press RST on the board and try again."; await board.close(); }
+  } catch {
+    problem = "The port is used by another program. Close that program and try again.";
+    board.port = null;
+    port.close().catch(() => {});       /* in case it was opened before something failed */
+  }
+  $("welcome").classList.remove("busy");
+  $("connect").disabled = false;
+  put("connect", "Connect");
+  if (problem) put("problem", problem); else enter();
+}
+
+/* The board answers: show the console and start to ask it. */
+function enter() {
+  $("welcome").hidden = true;
+  $("console").hidden = false;
+  ticks = 0;
+  greet();
+  board.send("DEVICE");
+  timer = setInterval(tick, SECOND);
+  if (condition() === "none") { location.hash = "network"; scan(); }
+  showPage();
+  showNetworkPage();
+  eventsChanged();
+  readLog();
+}
+
+/* The connection has ended, on purpose or because the cable was pulled. Go back to the connect screen. */
+async function disconnected(pulled) {
+  const wasOpen = !$("console").hidden;
+  clearInterval(timer);
+  for (const question of [...board.waiting]) question.resolve(null);
+  try { board.writer?.releaseLock(); await board.port?.close(); } catch { /* the cable was pulled */ }
+  board.port = board.reader = board.writer = null;
+  $("console").hidden = true;
+  $("welcome").hidden = false;
+  notify("");
+  document.title = "EWIDS-16";
+  showTabIcon();
+  if (pulled && wasOpen) put("problem", "The connection was lost. Plug the cable in again.");
+}
+
+/* Let the user choose a port. Closing the list is not an error. */
+async function choosePort() {
+  let port;
+  try { port = await navigator.serial.requestPort({ filters: USB_BRIDGES.map(usbVendorId => ({ usbVendorId })) }); } catch { return; }
+  connect(port);
+}
+
+/* Make a row of radio buttons. */
+function makeChoices(box, name, texts, chosen, onchange) {
+  box.append(...texts.map((text, i) => {
+    const input = make("input", { type: "radio", name, value: parseInt(text) || i, checked: i === chosen, onchange: () => onchange?.(i) });
+    return make("label", {}, input, text);
+  }));
+}
+
+/* Fill in the choices: period of the charts, learning time, and the filters of the event table. */
+function prepareChoices() {
+  const filtersChanged = () => { view.rows = TABLE_STEP; view.chosen = null; showEventTable(); showDetails(); };
+  makeChoices($("spans"), "span", SPANS.map(s => s[0]), 0, i => { live.span = i; showLive(); });
+  makeChoices($("minutes"), "minutes", MINUTES.map(m => `${m} min`), 3);
+  makeChoices($("periods"), "period", PERIODS.map(p => p[0]), view.period, i => { view.period = i; filtersChanged(); });
+  for (const level of SEVERITIES) {
+    const input = make("input", { type: "checkbox", value: level, checked: true });
+    input.onchange = () => { view.hidden[input.checked ? "delete" : "add"](level); filtersChanged(); };
+    $("severities").append(make("label", {}, input, make("span", { className: "severity " + level }, level[0].toUpperCase() + level.slice(1))));
+  }
+}
+
+/* Sort the event table by a column, or turn the order around if it is sorted by it already. */
+function sortBy(column) {
+  view.down = column === view.sort ? !view.down : true;
+  view.sort = column;
+  showEventTable();
+}
+
+/* Connect every button with its function. */
+function prepareButtons() {
+  for (const head of document.querySelectorAll("#event-table [data-sort]")) head.onclick = () => sortBy(head.dataset.sort);
+  const actions = {
+    mute: () => board.send(state.status?.muted ? "MUTE:0" : "MUTE:1", "STATUS"),
+    hide: () => { hideNames = !hideNames; remember("hideNames", hideNames); refresh(); showNetworkPage(); },
+    leave: () => board.close(),
+  };
+  for (const button of document.querySelectorAll("[data-action]")) button.onclick = actions[button.dataset.action];
+  $("connect").onclick = choosePort;
+  $("notice-close").onclick = () => notify("");
+  $("export").onclick = exportEvents;
+  $("more").onclick = showMore;
+  $("scan").onclick = scan;
+  $("setup").onsubmit = protect;
+  $("again").onclick = () => { chooseNetwork(state.network.name); $("protect").focus(); };
+  $("marks").onkeydown = moveOnTimeline;
+  for (const id of ["level-chart", "traffic-chart"]) { $(id).onpointermove = pointAt; $(id).onpointerleave = pointNowhere; }
+  $("level-chart").onkeydown = pointWithKeys;
+  $("level-chart").onblur = pointNowhere;
+  addEventListener("hashchange", showPage);
+  addEventListener("resize", () => { if (board.port) { refresh(); showHealth(); } });
+}
+
+/* Start: a board that was allowed before connects by itself, also when it is plugged in again. */
+function start() {
+  prepareChoices();
+  prepareButtons();
+  showActions();
+  showTabIcon();
+  showPage();
+  if (!("serial" in navigator)) {
+    $("steps").hidden = $("connect").hidden = $("no-port").hidden = true;
+    put("problem", "This browser cannot talk to USB devices. Open this page in Chrome or Edge on a computer.");
+    return;
+  }
+  navigator.serial.addEventListener?.("connect", event => { if (!board.port && !$("connect").disabled) connect(event.target); });
+  navigator.serial.getPorts().then(ports => { if (ports.length === 1) connect(ports[0]); });
+}
+
+start();
+</script>
+</body>
+</html>

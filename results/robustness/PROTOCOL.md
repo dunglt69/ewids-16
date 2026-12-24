@@ -1,194 +1,245 @@
-# Robustness Evaluation Protocol (locked before execution)
+# Experiment protocol
 
-Locked: 2026-12-08, before any multi-seed or cross-validation result was computed.
+Each section was written before the run it describes. Results are reported whichever way they turn out.
 
-## Questions
+## Run 5. Noise and disturbed learning (registered 23 December in the evening, before the final scores)
 
-1. How much do EWIDS-16 detection metrics vary with training randomness (DAE initialisation, masking noise, mini-batch order)?
-2. How much do they vary with the choice of normal training data (which normal windows are used for fitting vs. threshold calibration)?
-3. Does each time-frequency DSP feature (`rssi_dual_iir_res`, `beacon_fft_comb_ratio`, `haar_dwt_burst_ratio`, `psd_spectral_flatness`) and each feature plane make a measurable contribution, once training randomness is accounted for?
-4. Do the baseline rankings from the single-seed benchmark hold across seeds?
+### Why
 
-## Data and splits
+On the evening of 23 December the device was tried by hand on two weak networks, with learning times of 1, 5 and 15 minutes. Three things went wrong.
 
-- Inputs are unchanged: `awid3_train_normal_32f.parquet`, `awid3_sandbox_dev_32f.parquet` (Dev, 1,544 windows), and the held-out test file (1,478 windows, SHA-256 verified before and after).
-- Dev is the **selection set**. Test is the **confirmation set**. No decision is taken from Test alone.
+1. **False alarms.** The log of the board held 34 alerts. More than twenty of them had scores just above the threshold.
+2. **Ordinary events.** A telephone that joined the network, or a password that was typed wrongly once, raised an alert.
+3. **Disturbed learning.** After a learning time in which a telephone joined and left again and again, the device no longer noticed this. An attack during the learning time would have the same effect.
 
-### Protocol A: repeated seeds on the fixed chronological split
+The causes were found in recordings of the raw frame records of the same channel. A window of a weak network holds one to five frames, so one retried frame already makes a retry share of 20 to 100%. The spread and the threshold were estimated from a few minutes of such windows, so the threshold lay next to the noise. And three windows out of four are reached by any event that lasts one second.
 
-- Fit/Val split identical to the main benchmark (per trace: first 75% fit, 60-window purge, remainder Val_Normal).
-- Seeds `0..19` (20 runs). Every seeded component (DAE, KitNET, VIME, MCM, Deep SVDD, Isolation Forest, GMM, supervised models) is re-trained from scratch per seed.
-- Deterministic models (PCA, Gaussian Mahalanobis, OC-SVM, LOF, ECOD, COPOD, HBOS, kNN) are computed once and reported with zero seed variance.
+### Design
 
-### Protocol B: purged blocked 5-fold CV on normal training data x 4 seeds
+1. *Steady ratios.* Eight imaginary frames with the usual value of the network are added to every ratio (F2, F3, F4, F5, F10, F11, F12, F15). The usual values are learned together with the model, in a second pass over the learning windows.
+2. *Factory knowledge.* The spread (covariance) of normal traffic is learned beforehand from recordings of normal traffic. It counts as much as 600 learning windows. It replaces the scaling by five estimates and the Ledoit–Wolf shrinkage. The threshold is never lower than the score that 99.5% of the normal windows of an unseen recording stay below. This limit is found by judging each recording with the spread of the others.
+3. *Cleaned learning.* Learning windows above this limit are left out, in at most three passes.
+4. *Evidence.* An alarm needs evidence 8. A window adds its excess over the threshold, at most 1, a quiet window takes 0.02 away, the evidence stays below 10. This replaces the rule of three windows out of four and the ten quiet seconds.
+5. *Other channels.* Every two seconds the receiver leaves its channel for one beacon interval and listens for the name of the protected network. An unknown access point found there counts in F6 for the next 50 s.
 
-- Each normal trace is cut into 5 contiguous blocks. Fold `k` uses block `k` as Val_Normal and the remaining blocks as Fit_Normal, removing 60 windows (15 s) on each side of the validation block.
-- Shuffled k-fold is **not** used: adjacent 250 ms windows share FFT/DWT ring history, so random folds would leak.
-- Dev and Test stay fixed (they contain the attacks; the detector never sees attack labels).
-- Seeds `0..3` per fold, 20 runs total. Applied to EWIDS-16 and the DSP/plane ablation, plus four reference baselines.
+F6 also changes slightly. A beacon that lost its PMF bit adds one, once per window. Before, every such beacon added one.
 
-## Metrics
+No attack is used for any of these numbers. For AWID3 the factory knowledge of a test always comes from the learning periods of the four other recordings. The board carries the knowledge from all five. The recordings at home are judged with this same knowledge, so it comes from another network, another band and another receiver.
 
-- Primary: PR-AUC (threshold-free).
-- Secondary: ROC-AUC, F1 / Recall / FPR at the deployed threshold rule `tau = q99.5 + 0.75 std` on Val_Normal, Recall@1%FPR.
-- Reported as mean, standard deviation, and 95% t-interval over runs.
+### What was already seen
 
-## Decision rules for the ablation (fixed in advance)
+These trials were made on the AWID3 test parts and on the first 13 minutes of an evening recording before this text was written, so the final scores are not blind.
 
-For each ablated configuration, compute the paired difference `delta = metric(full) - metric(ablated)` per run (same seed, same fold).
+- Macro-F1 of EWIDS on AWID3 stays at 97.0% with 4, 8 or 16 imaginary frames and with a weight of the factory between 60 and 3,000 windows.
+- With 1 to 40% of attack windows in the learning time the earlier design falls to 75% and then to 35 to 45%. The new one stays between 95 and 97%, for every cleaning limit from 110 to 560 in squared distance. On the recording at home the lowest limit was the best one, and it is the same number as the lower bound of the threshold.
+- Trimming a fixed share of the learning windows (minimum covariance determinant) was tried and dropped. It raises the false-positive rate on AWID3 to 15 and 36%.
+- An RSSI feature without the second logarithm was tried and dropped. It costs 0.3 points on AWID3.
+- Dropping AWID3 frames at random lowers the recall of the earlier and of the new design alike, because the frames of the attack are dropped too: 94% at half of the frames, 72% at one tenth, 32% at one hundredth. A weak signal therefore costs detections, whatever the design.
 
-- **Contributes**: Dev mean delta PR-AUC > 0, its 95% CI excludes 0, Holm-adjusted Wilcoxon p < 0.05, and the Test mean delta has the same sign.
-- **Hurts**: same criteria with delta < 0.
-- **No detectable effect**: otherwise. If additionally |mean delta PR-AUC| < 0.002 on both Dev and Test, the feature is called **practically redundant** on AWID3.
-- Holm correction is applied across the 8 ablated configurations within each protocol.
-- Test-sampling uncertainty: a moving-block bootstrap (block = 40 windows = 10 s, 2,000 resamples) on the seed-averaged Test scores gives a CI for delta PR-AUC and delta ROC-AUC.
+### Experiments
 
-## Addendum 1 (locked 2026-12-08, before running, after seeing the results above)
+1. *Comparison.* Twelve detectors as in run 4, on the new features, same recordings, labels, seeds and measures.
+2. *Learning time* (`tools/learning_time.py`). It replaces the experiment that learned from one recording and tested on another. (a) All 31 combinations of one to five recordings are used for learning, 300 s each, so 5 to 25 minutes, and the test parts of all five are scored. EWIDS builds its factory knowledge from the same learning windows, cut into pieces of one minute, and gets nothing else. (b) Learning from the last 0.5, 1, 2 or 5 minutes before the end of the learning period of the recording under test, with factory knowledge from the others for EWIDS. Report macro-F1, false-positive rate and recall. Three seeds for random detectors.
+3. *Disturbed learning* (`tools/disturbed_learning.py`). 1, 2, 5, 10, 20 and 30% of the learning windows are replaced by attack windows of the same recording, as one stretch or scattered. These windows leave the test part. Three draws, all twelve detectors.
+4. *At home* (`tools/home_test.py`). Raw frame records of a channel with several real networks, one hour. Every network is learned for 1, 5, 10 and 15 minutes, started at every fifth minute, and the rest of the recording is watched. No attack was made, so every alarm is false. Report the share of windows above the threshold for all twelve detectors and the number of alarms for EWIDS and for the design of run 4.
+5. *Events at home* (`tools/home_test.py`). Attacks may not be transmitted. Frames of everyday events and of attacks are inserted into the recording of a weak network. The copy of the network consists of real frames of another access point under the protected name. The other frames are written by hand after the standard. This is a simulation and is reported as such.
+6. *Board.* Agreement of Python and C, replay of AWID3 on the board, function test, time and memory, and a field test with the final firmware, reported whichever way it turns out.
 
-### S. All 16 subsets of the time-frequency DSP features
+**Amendment, 23 December, 21:25, while the recording at home was still running.** Two details changed when the programs were written.
 
-- Planes 1, 2, 4 (12 features) are always kept. Every subset of `{rssi_dual_iir_res, beacon_fft_comb_ratio, haar_dwt_burst_ratio, psd_spectral_flatness}` is added (16 configurations, from 12 to 16 features). The 3-point median pre-filter is part of `rssi_dual_iir_res` and is not a separate feature.
-- Same protocols as above (A: 20 seeds; B: purged 5-fold x 4 seeds), FP32 detector, deployed threshold rule.
-- **Selection rule**: a subset is *non-inferior* if the paired difference `PR-AUC(subset) - PR-AUC(all four)` on Dev has a 95% CI lower bound above -0.001 in both protocols. Among non-inferior subsets, pick the cheapest one; cost order is (number of 64-point FFTs required, then number of DSP features). `beacon_fft_comb_ratio` and `psd_spectral_flatness` each require one FFT; `haar_dwt_burst_ratio` and `rssi_dual_iir_res` require none. Ties are broken by higher Dev mean PR-AUC. Test is reported as confirmation only.
+- *Visits.* The receiver leaves its channel every three seconds, not every two, and stays for exactly two beacon intervals (204.8 ms), not one. One interval is enough only if the beacon comes at the right moment. The time of a visit is cut out of the record, so the rhythm of the beacons on the home channel is not disturbed. A round over the twelve other channels takes 36 s.
+- *Networks at home.* A network takes part when at least half a beacon per second is heard in every five minutes of the recording. On the first 31 minutes some networks came and went, and their learning periods were empty.
 
-### C1. Threshold estimation length (training time)
+The tool was tried on these first 31 minutes. EWIDS gave 0.42, 0, 0 and 0 false alarms per hour after 1, 5, 10 and 15 minutes of learning, the design of run 4 gave 13.6, 7.8, 6.5 and 6.1. The final figures come from the whole hour, so half of it was seen before.
 
-- Out-of-fold scores are built from the purged 5-fold models (each normal window scored by the model that did not train on it), seeds 0..3.
-- The threshold `q99.5 + 0.75 std` is estimated from a contiguous normal segment of length L at a random position: L in {10, 30, 60, 120, 180} s from one trace, or the same total length split evenly across the 5 traces. 100 random positions per setting and seed.
-- Two aggregate rules are also evaluated: median of the five per-fold thresholds, and one threshold from all pooled out-of-fold scores.
-- **Selection rule**: the shortest setting whose 5th-percentile Dev F1 is within 0.01 of the pooled-threshold Dev F1 and whose median Dev FPR is at most 5%.
+**Second amendment, 24 December, after the first trial of the new firmware by hand.** A person switched a copy of the network on and off next to the board. The alarm came two seconds after the copy, as designed, but it ended about 25 s after the copy was gone, because quiet windows took only 0.02 each from the evidence. The left-over evidence also raised a second alarm when the telephone joined again, and that alarm was stored with the starting time of the first one. The rule for the alarm was therefore changed.
 
-### C2. On-device ambient recalibration length
+- *End.* The alarm ends when it has been quiet for twice the usual pause of this attack, at least for two seconds. The usual pause is the second longest number of quiet windows between two abnormal ones, and every further abnormal window makes the device forget 10% of it. The longest one is left out, because it may be the time between an odd event and the attack. (The first version of this amendment took the longest one. A review of the code on the same morning showed that an attack of two seconds then ended up to 24 s late when an odd event had come before it.) The evidence then starts from zero.
+- *Beginning.* An event begins with the first abnormal window after the event before it was over.
+- *Evidence.* An alarm needs evidence 5 instead of 8.
+- *Other channels.* The receiver visits another channel after every three windows (0.75 s) for one beacon interval (102.4 ms). It goes through all channels in steps of five, a round takes 10 s instead of 36 s. A telephone that shares its connection may choose any channel from 1 to 11, so no channel is preferred. A channel on which a copy was heard is visited every time until three visits heard nothing.
 
-- Mirrors the firmware: after N clean windows (same clean-window rules and risk gate as `ewids_engine.c`, rejection after max(3, N/10) contaminated windows), the location of the 10 ambient features is reset to the local mean; protocol features and the threshold stay fixed.
-- Per scenario, calibration windows are drawn from that scenario's normal trace; N in {40, 120, 240, 480} windows (10, 30, 60, 120 s), 50 random start positions, deployed-style QAT INT16 models with seeds 0..4. No recalibration is the reference.
-- **Selection rule**: the shortest N whose 5th-percentile Dev F1 is within 0.01 of the no-recalibration Dev F1.
+These rules were chosen on the hour recorded at home, which is development data from now on. With 4, 5, 6 and 8 points and one minute of learning, started at every minute of the recording, there were 0.29, 0.19, 0.13 and 0.08 false alarms per hour. With 5, 10 and 15 minutes there was none in any case. One wrong password gives evidence 2.1. An event of one second gives at most 4, so 5 is the smallest number that forgives it.
 
-## Addendum 2 (locked 2026-12-10, before running): full benchmark with per-model thresholds
+**Third amendment, 24 December, 14:30, after the field test of the second amendment.** The board learned for five minutes and watched for 30 minutes. It raised two false alarms, of 22 and 12 s, and 146 of 7,200 windows were above the threshold (`results/device/earlier/session6.*`). A session of 20 minutes on the same morning had none (`session5`). Nobody used the network while the board learned, so a window held 2 frames. Both alarms came when somebody used it, with up to 239 frames in a window.
 
-Earlier runs applied EWIDS-16's threshold rule to every baseline. That is not a fair comparison, because the rule was chosen for EWIDS-16. In this run every model calibrates its own threshold.
+The threshold is not the cause. Three features described how much the network is used, which says nothing about an attack. Their definitions change:
 
-### Models
+- *F3* compared the mix of all frame types with the usual one. User traffic alone moved it. It now compares the mix of management frames.
+- *F15* was the share of retries and of changes of the power-save bit among all frames. It is now the share of management frames that were sent again. The power-save bit is no longer used.
+- *F4* counted Null frames as unencrypted data. A Null frame only tells the access point that a telephone sleeps or wakes. It carries no data, so there is nothing to encrypt. On the network at home 78% of the data frames are Null frames, in AWID3 at most 1%. They no longer count.
 
-- Unsupervised (16): EWIDS-16 QAT INT16, plain MSE-DAE, PCA (T2 + SPE), Gaussian Mahalanobis, Isolation Forest, HBOS, LOF, One-Class SVM, ECOD, COPOD, Deep SVDD, KitNET, GMM (K = 4), kNN distance (DTE-NP), VIME, MCM.
-- Supervised (6): Decision Tree, Random Forest, ExtraTrees, LightGBM, XGBoost, MLP (64-32).
+A mistake is corrected as well. The time after which a copy on another channel counts as gone was 3.5 s, which is four visits. It is 2.7 s, which is the three visits of the second amendment.
 
-### Protocols
+*What was seen before this text was written.* The definitions were chosen on normal traffic only. "Without users" means that all control and data frames were removed from the learning time. The AWID3 scores were computed once for every line, so they are not blind.
 
-- **A** chronological split, 20 seeds: all unsupervised models; supervised models trained on all Dev attacks (seen), on Dev without the target attack family (family LOASO), without the target scenario (single-scenario LOASO), and on early Dev attacks only (chronological supervised split from the main benchmark).
-- **B** purged blocked 5-fold x 4 seeds: all unsupervised models (supervised models do not use the normal folds).
-- **R** random stratified 80/20 split of the pooled windows, 20 seeds, a new split per seed: all models. 15% of the training part (with labels) is kept as a labelled selection set. This protocol leaks temporal information and is reported as a reference only.
+| F3 | F15 | F4 | AWID3, learned without users, watched with them: windows above, alarms in 25 min | Home, the same: windows above, alarms per hour | AWID3 test: macro-F1, FPR |
+|---|---|---|---|---|---|
+| all | all | with Null | 49.40%, 21 | 18.80%, 101 | 97.03%, 6.64% |
+| management | all | with Null | 2.35%, 1 | 2.90%, 0.17 | 97.01%, 6.67% |
+| all | management | with Null | 49.35%, 20 | 17.97%, 89 | 97.03%, 6.64% |
+| management | management | with Null | 1.67%, 0 | 0.81%, 0.17 | 97.01%, 6.67% |
+| management | all | without Null | 1.77%, 0 | 1.73%, 0.17 | 97.01%, 6.67% |
+| **management** | **management** | **without Null** | **1.55%, 0** | **0.37%, 0** | **97.01%, 6.67%** |
 
-### Threshold rules (each computed from the model's own scores)
+A factory knowledge that had also seen networks without users was tried and dropped. It gave more false alarms in most cases (4 to 6 in AWID3).
 
-1. `q99.5` of its validation-normal scores.
-2. `q99` of its validation-normal scores.
-3. `q99.9` of its validation-normal scores.
-4. `q99.5 + 0.75 std` (EWIDS-16's deployed rule).
-5. Native decision boundary where the library defines one (One-Class SVM, Isolation Forest, LOF).
-6. **Rule selected on the labelled selection set** (Dev in A/B, the labelled 15% in R): among rules 1-5, the one with the highest selection-set F1. This is the primary fair F1 comparison.
-7. Best-F1 threshold on the selection set (optimistic upper bound for every model).
+*Experiments.* Experiments 1 to 6 are repeated with the new definitions, for all twelve detectors, because they share the features. Two experiments are added.
 
-Supervised models use `p >= 0.5`. Rules 6-7 are not applied to supervised LOASO, because the selection set contains the held-out family.
+7. *Use of the network* (`tools/usage_test.py`). The normal part of every AWID3 recording is taken at four levels of use: with 0, 1, 10 and 100% of its control and data frames. Every detector learns at one level and watches at another, for all sixteen pairs. At home every detector learns for five minutes without users, started at every fifth minute, and the rest of the hour is watched as recorded. Report the share of windows above the threshold and the number of alarms.
+8. *Field test, repeated.* Five minutes of learning without use, then 30 minutes of watching. A computer uses the network for ten of these minutes: a steady download, web pages, a download at full speed, an upload and a video, starting 3, 8, 13, 18 and 22 minutes after the learning. Reported whichever way it turns out.
 
-Threshold-free metrics (PR-AUC, ROC-AUC, Recall at 1% FPR) are reported alongside. All models in A and B get the same causal two-window post-filter as EWIDS-16; R uses raw scores because windows are shuffled. Comparisons are paired by run (same seed, same split).
+**Fourth amendment, 24 December, 14:50, after the first run with the third amendment.** On the hour at home EWIDS then raised no false alarm after 1 and 5 minutes of learning, but one after 10 minutes in one of ten cases and one after 15 minutes in five of ten cases (0.05 and 0.32 per hour). It is always the same event, at minute 58.4. The first guess was a telephone that scans for networks, whose probe responses are sent again. Leaving out probe frames changed nothing, so the guess was wrong. The raw frames show Action frames: before a telephone transfers data it negotiates a Block Ack session with them, and 43 of 53 were sent again. They belong to the use of the network too.
 
-## Addendum 3 (locked 2026-12-10, before running): score fusion and post-filter variants
+- *F2, F3 and F15* now look at beacons and at the frames that start or end a connection: authentication, association, reassociation, their answers, disassociation and deauthentication. All five attacks need these frames. Probe and Action frames no longer count. The entropy of F2 is divided by three bits, because eight types are left.
+- *F5* follows the sequence numbers of a station on the same frames only. A station uses one counter for all its frames, so the numbers also jump when it transfers data. Frames of an access point count as before.
 
-Motivation: under Addendum 2, EWIDS-16 ranks windows better than Gaussian Mahalanobis (PR-AUC, Recall at 1% FPR) but its F1 at the selected threshold is 0.002 lower. This run tests whether a cheap change closes that gap without losing ranking quality.
+*What was seen before this text was written.* "Beacons only" means that nobody was near while the device learned: only the beacons are left in the learning time.
 
-### Candidates
+| F2, F3, F15 look at | F5 | Home: alarms per hour after 1, 5, 10, 15 min | Home, learned without users: windows above, alarms | Home, beacons only: windows above, alarms per hour | AWID3 test: macro-F1, FPR |
+|---|---|---|---|---|---|
+| management frames (third amendment) | as before | 0, 0, 0.10, 0.38 | 0.27%, 0 | 0.89%, 0.96 | 97.01%, 6.67% |
+| without probe frames | as before | 0, 0, 0.10, 0.38 | 0.29%, 0.09 | 0.85%, 0.96 | 97.02%, 6.67% |
+| without Action frames | as before | 0, 0, 0, 0 | 0.03%, 0 | 0.11%, 0 | 97.05%, 6.59% |
+| beacons and connection frames | as before | 0, 0, 0, 0 | 0.00%, 0 | 0.04%, 0 | 97.06%, 6.56% |
+| **beacons and connection frames** | **the same frames** | **0, 0, 0, 0** | **0.00%, 0** | **0.02%, 0** | **97.10%, 6.49%** |
 
-- **EWIDS-16** (reference) and **Gaussian Mahalanobis** (reference), as in Addendum 2.
-- **Fusion-mean**: each raw score is normalised on the model's own validation-normal scores, `(s - median) / (q99.5 - median)`; the fused score is the mean of the two normalised scores.
-- **Fusion-max**: the maximum of the two normalised scores.
-- **EWIDS-16 + median-3**: EWIDS-16 raw scores with the causal three-window median instead of the two-window spike filter.
+The rates in this table are those of the stronger of the two networks. The last three lines are equal for the owner of the device. The last one was taken because one group of frames then serves all four features. The differences on AWID3 are not significant and were no reason. Counting beacons without probe responses in F10 was tried as well and changed nothing.
 
-Every candidate uses the same causal post-filter as Addendum 2 unless stated, and the seven threshold rules of Addendum 2. Rule 6 (selected on Dev) is the primary F1.
+Experiment 7 gets a third learning condition at home, *beacons only*. All experiments are repeated from the beginning.
 
-### Protocols
+### Outcomes, 24 December
 
-A (chronological, 20 seeds) and B (purged blocked 5-fold x 4 seeds). Protocol R is not run.
+Everything below comes from the code after the fourth amendment. The numbers before it are in the history of this file and, where a claim depended on them, in the amendments above.
 
-### Decision rule (Dev only)
+1. *Comparison.* EWIDS has 97.10% macro-F1, 6.49% false positives and 99.83% recall. kNN has 97.08%, PCA 96.94%, the autoencoder 96.87%, LOF 96.86%, the mixture 96.82%. The 95% interval of the difference to kNN is 0.00 to 0.06 points, so the two are equal for every practical purpose. The intervals for the other ten are above zero, but for PCA, LOF, the autoencoder and the mixture the difference is only 0.16 to 0.28 points. In ROC-AUC and PR-AUC EWIDS is 1.1 and 1.4 points behind the best. PCA with 14 components reaches 97.95%, and a rule with three comparisons (F1, F6, F16) 97.12%. INT8 changes no decision.
+2. *Learning time.* Between 5 and 25 minutes nothing changes for EWIDS (97.05 to 97.11%). With half a minute it keeps 97.10% and 6.5% false positives. PCA, the next best, has 94.33% and 13.1%, kNN 89.47% and 22.4%.
+3. *Disturbed learning.* With 1, 10 and 30% of attack windows scattered over the learning time EWIDS has 97.08, 96.94 and 96.32%. The eleven detectors without a cleaning step lie between 44 and 89% at 1% and between 30 and 72% at 10%.
+4. *At home.* Two networks were heard during the whole hour. EWIDS raised no false alarm after 1, 5, 10 and 15 minutes of learning. The design of run 4 raised 12.5, 5.1, 4.0 and 4.4 per hour, the other detectors 2.2 to 175. This hour was used to choose the rule for the alarm and the definitions of the features, so it is no independent test.
+5. *Events at home, simulated.* A telephone that joins or leaves and one wrong password raise no alarm, the most evidence is 2.6 of 5. Continuous deauthentication and a copy on the same channel are reported after 1.25 s, wrong passwords every six seconds after 10 s, five deauthentication frames every five seconds after 35 s. After learning with a disturbance all floods and the copy are still reported after the same time. Guessing passwords is reported after 52 s instead of 10 s when joins, departures or wrong passwords were learned. Joining and leaving every ten seconds is then no longer reported.
+6. *Board.* Python and C agree in all 13,286 windows. The replay on the board gives the same decisions in 200 windows, at most 7.8 ms for a window. The function test passes all 19 cases.
+7. *Use of the network.* Learned without users and watched with them, EWIDS has 1.7% of the AWID3 windows above the threshold and no alarm. The others have 2.4 to 51.2% and 9 to 43 alarms in 25 minutes. Over all sixteen pairs EWIDS raised four alarms, one in each pair that is watched at 10%. All four are one moment of the Evil Twin recording, with six disassociations and four reassociations within four seconds. At home EWIDS raised no alarm after learning without users or from beacons only. The others raised 58 to 119 and 10 to 117 per hour.
+8. *Field test, repeated.* Two things did not go as planned. Somebody used the network during the learning time (4.2 frames per window in the mean, at most 132), and the first three planned uses went through a network cable instead of Wi-Fi, so the board heard nothing of them. The traffic was then bound to the Wi-Fi adapter, and three kinds of use followed for 3.5 minutes in all: a download at full speed, a steady download and web pages. The network then lost its connection to the Internet, so the upload and the video were left out. During the use the board heard 99 frames per window, at most 416, against 5.2 otherwise. In 30 minutes 71 of 7,201 windows were above the threshold and there was no alarm. The highest score was 4.90 at a threshold of 4.65. 0 frames were lost. 68 of the windows above the threshold belong to the web pages. F13 was furthest from normal there, because the Duration fields add up when much data is sent. The evidence reached 4.3 of 5, so a longer stretch of such use could raise a false alarm. The design is not changed again. This is stated as a limit.
 
-A candidate is adopted only if, in both A and B, the paired difference against EWIDS-16 on Dev satisfies: F1 (rule 6) 95% CI lower bound > 0, PR-AUC 95% CI lower bound > -0.001, and Recall at 1% FPR 95% CI lower bound > -0.01. If several pass, the one with the highest Dev F1 is chosen. Test is reported as confirmation only. If no candidate passes, the deployed detector is unchanged.
+Not tested: a real attack, a network on another site, several days in a row.
 
-### False-positive diagnosis (Dev only)
+## Run 3. Corrected features (registered 22 December 2026, before any score on the new features)
 
-EWIDS-16 false positives on Dev at the rule-6 threshold are grouped by distance to the nearest attack window of the same trace (inside 0-4 windows after an attack, 5-40 windows after, more than 40 windows, before the first attack). This is descriptive and does not change any decision.
+### Why the earlier runs are void
 
-## What will not be done
+A review of the whole pipeline found two defects.
 
-- Features will not be added or removed based on Test numbers.
-- The threshold rule, feature set, and hyperparameters are not tuned in this run.
-- The deployed firmware model (seed 42) is not replaced by this experiment.
+1. **RSSI column.** AWID3 stores the signal of three antennas as text, for example `-36-41-36`. In 167 of the 227 CSV files the text had been evaluated as a subtraction, which gives `-113`. The same 167 files hold whole-second epoch times. The extractor read this column first, so the RSSI feature followed the file format and not the signal. `wlan_radio.signal_dbm` is numeric and complete in all 227 files.
+2. **Two definitions of the same features.** The firmware and the Python extractor computed F3, F5, F6, F8, F9, F14 and F15 differently. The firmware never learned the reference histogram of F3 and kept 512 frames per window, while AWID3 windows reach 3,404 frames.
 
-## Implementation corrections for future runs (2026-12-11)
+Runs 1 and 2 below used these features. Their scores, thresholds and rankings are void. A configuration search made on the same features is void too. No setting in this repository was chosen by a search.
 
-- Supervised chronological comparisons receive the same causal filter specified in Addendum 2. For the early-attack setting, the filter starts fresh at each gap in the eligible test sequence. The original exported results retain their original score-processing path.
-- Moving-block samples stay within contiguous window spans of a single scenario. Each span retains its original number of windows in a bootstrap replicate. These intervals describe the observed traces.
-- The corrected runners should produce separate artifacts. The corrections were exercised with software fixtures. No new AWID3 results were produced by this implementation change.
+### Single definition of the 16 features
 
-## 2026-12-12 | Three user-specified board workloads
+Python and C implement the same rules with the same integer clock, hash function and bounded tables. A choice was made only where the two sides disagreed, and it was made from the IEEE 802.11 rules, without looking at any detection score.
 
-Does a single production image complete LIVE idle (180 s), mixed Dev and attack-only Dev (1800 s each, 7200 scheduled 250 ms inputs each) without reset, missing response, duplicate ID or timeout? Report any failure, any missed deadline, actual elapsed time, per-core load, free internal heap, temperature and measured kernel p50/p95/max. No accuracy inference from stress workloads. Same board, default OLED, no buzzer load, reset hold 480 s before each. UART/RF overhead and alert duty can differ. Keep raw outputs. Use seeded shuffled Dev blocks of 40 in mixed, all positive Dev windows in source order cyclically for stress. Labels never sent. No Test tuning. Compare separately with a chronological full Dev replay with BENCH enabled and history reset at boundaries. Check INT16 decisions against host C for each input. A single mismatch rejects parity. Reproduce historical software tables separately with locked inputs where feasible. No new independent test-set claim.
+| Feature | Rule used by both sides |
+| --- | --- |
+| F3 | Jensen–Shannon divergence between the type and subtype counts of the window and the counts of the learning period plus 0.1 |
+| F5 | Sequence numbers followed per transmitter, management frames except probe requests. A gap is a step above 8 or a repeated number without the retry bit |
+| F6 | Beacon element length and PMF bit against the reference of the same BSSID, then of an access point with the same SSID. References are learned only in the learning period. Until 23 December an unknown network was compared with the average of the whole site, see the amendment |
+| F7 | TSF step against the receiver clock, beacon to beacon, for gaps up to 1.5 s |
+| F8 | Exact counts of distinct transmitters, BSSIDs and SSIDs |
+| F9 | Three-point median and two first-order IIR filters per access point, using the access point's own management frames |
+| F12 | Spectral floor of 10⁻⁶ of the mean power, zero for an empty spectrum |
+| F14 | 20 µs plus 8 × length / rate for every frame |
+| F15 | Retried frames plus power-management changes, divided by the number of frames |
 
-### 2026-12-12 | Frozen UART confirmation
+F1, F2, F4, F10, F11, F13 and F16 already agreed.
 
-Before board Test replay, v1.0.3, seed 42, INT16 threshold 9.6029388046 and weights are locked. Use the existing verified vault hash. One chronological replay at maximum acknowledged throughput, resetting history at scenario changes and gaps. No labels on wire. Reject parity for any missing ID, decision mismatch against host C or Python, or confusion-count discrepancy relative to the frozen report. Record mismatches without tuning. This is replication on an already evaluated set, not a new holdout.
+### Benchmark
 
-## 2026-12-12 – paired deployment audit (locked before new execution)
+Five recordings, first 1,200 windows of 250 ms for fitting, the rest for testing, original frame labels. Twelve detectors with the settings of run 2. Seeds 42 to 51 for the forest, the mixture and the neural networks. Threshold at the linear 0.995 quantile of each model's own training scores, strict exceedance, no smoothing. Main figure: macro-F1 averaged over seeds, then over the five recordings with equal weight. Also FPR, ROC-AUC, PR-AUC, accuracy, delay and confusion counts. Secondary checks on EWIDS only: FP32, INT16 and INT8 whitening, and the 12 features without the DSP group.
 
-Question approved by the owner. Is EWIDS-16 superior to every comparator on AP, operating F1 and inference cost? A single non-positive paired mean difference defeats the corresponding universal claim. Report separately by protocol, supervision, device and batch. AP and F1 higher is better, cost lower. Descriptive paired means only. No inference across correlated folds. A uses chronological 20 seeds 0–19. B uses five blocked folds with 15 s purge and seeds 0–3. No tuning on Test. Keep firmware threshold frozen. Separate selection using Dev from descriptive replication on previously seen data. Existing tables are retrospective and cannot be new confirmation.
-For timing, use Dev only, fixed rows in original order, warm up twice and record seven repetitions, synchronize accelerators, report median per row and batch. Do not compare unlike inputs, compilation, training, simulated cycles or device transfer as equivalent. Verify output parity before any speed comparison. For load, require original single-radio MPDUs and timestamps on a common path for idle 180 s, mixed and attack 1800 s each. If unavailable, record missing and do not invent bytes or label feature replay as raw. Log unsupported variants. No eFuse changes.
+Two more analyses, added on 22 December before any score was computed. (1) Uncertainty of the macro-F1 difference between EWIDS and each other detector: paired bootstrap over blocks of 40 consecutive test windows (10 s) inside each recording, 2,000 resamples, 95% percentile interval. (2) The alert rule of the firmware applied to the EWIDS decisions: confirmed episodes before the first attack frame and delay from the first attack frame to the first confirmed window.
 
-## 2026-12-13 · FP32 and causal scoring, approved exploratory Dev audit
+No setting, feature or threshold changes after the scores are seen. The recordings were used during development, so the ranking describes these recordings and does not estimate performance on another site.
 
-The owner approved two questions on Dev only, followed by restoring COM10. No Test access or production changes. Existing Dev results are known. No inferential claims or optional stopping.
+**Correction after the first scoring, 22 December.** A check of the comparison models against their papers showed that ECOD was a variant that took the smaller tail of each feature. It was replaced by the published rule, the largest of the left-tail, right-tail and skewness-corrected sums. ECOD scored 84.44% macro-F1 before the correction. No other model, setting or feature changed. Other settings of all twelve models were then tried once, only to see how far the ranking depends on them. The leading models stayed within about 0.2 points of each other and changed places, so their order is not a finding. All numbers in `results/benchmark` come from the corrected code.
 
-1. Can independent row accumulators reduce FP32 latency versus both the prior 37.98 µs and a co-resident original without changing decisions? Compare original and 2/4/8-row tiles with the same per-row summation order, and INT16 PIE as context. Two warm-ups and seven measured passes of all 1,544 normalized Dev rows in chronological order, rotating kernel order. Median cycles per row / 240 at 240 MHz. Require finite scores, original FP32 agreement with Python and tiled FP32 agreement with original within 1e-5 + 1e-5 times absolute reference and no decision change using the FP32 threshold and causal filter. Report all candidates, including failures. Kernel timing excludes DSP and filtering. Record compiled code size where available.
-2. Does a normal-only scoring variant beat current INT16 on mean Dev F1 with no reduction in mean AP or recall at FPR <= 1%, and no increase in mean operating FPR, in both A (seeds 0..19) and B (five purged folds, seeds 0..3)? Fit existing QAT model per run, retain current rule with re-estimated normal validation thresholds. Compare FP32 with original branch balance, energy weights 0.25/0.75, and replacing Student-t energy by log1p squared whitened distance (scale like existing branches). For each, compare original spike filter with causal history of 2, 4 or 8 scores (half current filtered score, half trailing mean including current, truncated at gaps). Also evaluate history on INT16. Hypothesis: persistence improves separation at low false alarm rates, with a risk of increased false alarms at event ends. Also evaluate robust threshold alternates for all scores: q99 + 0.75 SD and q99.5 + 0.25 SD, separately identified. Report all variants, paired win counts and descriptive results, including seed 42 separately. Choose highest worst-protocol mean F1 among qualifying candidates for subsequent research only. No supervised fit, no decision from labels at inference, no architecture selection on Test. External confirmation would require new data.
+**Amendment after the first live session, 23 December, before the new scores.** The board learned for five minutes in a flat with several networks and then monitored. In the first 16 minutes 184 of 3,791 windows were above the threshold and seven episodes were confirmed, although nothing unusual happened. Two causes were found.
 
-### 2026-12-13 · FP32 timing sensitivity check
+1. F6 compared the beacons of an unknown neighbour with the average of all known access points. That average means nothing where several networks share a channel, and 63 of the 184 windows had this cause. From now on only a beacon that uses a known address or a known name is compared. This change comes from the live session. AWID3 contains one network, so its results should hardly move. The benchmark is run again and replaces the previous tables. The macro-F1 of EWIDS was 97.05% before the change.
+2. Five minutes do not cover the normal changes of the traffic. The board now learns for a chosen time and keeps 1,200 windows drawn uniformly from all windows of that time, so that memory does not grow. With five minutes this is the procedure of the benchmark.
 
-The last timed pass of the first run interleaved score output between rows. That pass was slower for all five kernels. Preserve all seven original timings. Repeat once with identical kernels and pass counts, moving per-row score printing into a tenth, untimed pass. Keep both runs regardless of outcome. Apply the original timing and parity criteria to the second run. Do not average the two builds or select the faster one. No Test data.
+The first session serves as development data for the learning time. The model is fitted on 1,200 windows drawn from its first 5, 10, 20, 30 and 60 minutes and tested on the time after the first hour. The shortest time that reaches the lowest number of confirmed episodes is chosen, and a second session, recorded afterwards on the board with this time, is reported whichever way it turns out.
 
-## 2026-12-13 · Automatic normal-only calibration and capacity audit
+**Outcome and second amendment, 23 December, before the second session.** The new F6 rule changed no feature value in any of the 13,286 AWID3 windows, so the benchmark tables stay as they are.
 
-Approved question: do wider denoisers or their ensemble improve operating F1 without reducing AP or recall at FPR <= 1% or increasing operating FPR on both Dev and Test? The owner also requested descriptive pooling after freezing. This is an exploratory comparison on previously used recordings. No independent confirmation, significance or optimality claim.
+The whole first session lasted 2.1 hours. After 64 minutes two networks that had not been there before appeared on channels 1 and 6, and the old F6 rule turned them into an alert that hardly stopped: 4,960 of 29,456 windows above the threshold, 140 episodes. The registered test period starts just before that moment. The recording does not say which network a beacon belongs to. Values of F6 above 0.2 were set to zero as registered, which leaves 16 to 18 episodes at every learning time. All of them come from one constant value, 0.166, that starts in the same minute as the two new networks. With this value set to zero as well, no learning time gives any episode.
 
-Lock stage: only Train Normal is available. Retain existing A (seeds 0–19), B (5 purged blocks × seeds 0–3), and chronological seed 42. Refit per job. Use the existing 16 normal-only methods in their original configurations. No supervised comparators or Dev-selected candidates. Retain the existing INT16 calibration rule as an additional reference per job, not a universal constant. For the other rows use the lowest representable float64 threshold with at most floor(n/100) positive calibration windows for the >= comparator. Move one float above the (floor(n/100)+1)-th largest observation to handle ties. One percent is a prespecified constraint on normal calibration only, not an estimate of attack recall or a future guarantee.
+Fitted on the first five minutes, the model also raised eleven episodes during the rest of the first hour, which the registered test period does not cover. Their cause was load: someone used the neighbouring channel 11 heavily, and F13 (NAV) and F14 (airtime) rose. A busy channel is not an attack. From now on a window above the threshold is called busy when some other value of F13 and F14 would bring it below the threshold, that is, when the Mahalanobis distance of the other fourteen features is below it. Busy windows are shown but do not count towards an alert. The rule has no parameter. The score, the threshold and the benchmark are unchanged.
 
-Use the existing two-branch EWIDS FP32 reference with QAT-trained denoisers of hidden widths 16, 32, 64 and bottleneck 8, seed offsets 0, 2000, 3000. Recompute reconstruction centering/scaling from fit only. The equal-weight ensemble averages all three raw scores. For original INT16 and four FP32 candidates include original causal filter and a second variant averaging the filtered point with the trailing four-point mean, resetting at gaps. Total 26 rows per job including original rule. Prediction: wider networks or the ensemble may stabilize reconstruction, while the temporal mean risks delaying transitions. No choice based on evaluation results.
+Checked before adoption, on development data: none of the 4,539 attack windows that EWIDS detects in AWID3 is called busy, also after heavy load is added to every window. In the first session, episodes after learning go from 5.4 to 0 per hour with five minutes, 5.4 to 1.4 with ten, 4.1 to 0 with twenty and 3.3 to 0 with thirty. The shortest time with the lowest number is five minutes, the length used in the benchmark. It becomes the default.
 
-Freeze code and commit all 1,066 thresholds and calibration score hashes before accessing either evaluation file. Deterministic refit must reproduce every lock. Dev and Test timelines are filtered separately. The pooled row concatenates finished scores and labels for a descriptive micro-summary only. AP means average precision. Report all methods, operating confusion counts, F1, recall, precision, FPR, ROC-AUC and recall at <=1% FPR. Score all 41 jobs once, no early stopping. Primary comparison: versus the original INT16 rule and versus INT16 at the same automatic budget separately. Each of A and B must satisfy all four directions on both Dev and Test for an overall improvement. Show seed 42 separately. No Test-based tuning, no firmware changes.
+The second session uses this firmware, learns for five minutes and monitors for at least two hours. Report windows, exceedances, busy windows and confirmed episodes, whichever way it turns out.
 
-## 2026-12-13 · H32 deployment acceptance
+**Two further comparisons, registered on 23 December before the second session was opened.** AWID3 holds eleven minutes of normal test traffic from one network. It cannot show how often a detector disturbs its owner, so two experiments are added.
 
-Owner approved H32 FP32 with its own Train Normal threshold on COM10. Use the frozen H32 (seed 42, width 32, initialisation 2042, bottleneck 8, no history extension). Reproduce the calibration hash before using the scorer. Convert the 1% order-statistic rule to float32 in production, using the next float above the seventh largest filtered normal score. Check the calibration budget on the device. Refit the independent raw calibration gate with the existing q99.8 + SD rule. No Dev/Test selection. Reject if any Dev or Test window differs in decision from the frozen reference or scores exceed 0.0002 + 0.0001 times absolute reference. Check a full 75 s synthetic trace per load case (idle, mixed, stress, after 40 warm-up windows) with radio off, no resets or queue overflows and every compute time under 250 ms. Report this as short acceptance only. Require production build, replay parity and LIVE status, otherwise restore the previous image. No changes to eFuses.
+**Third amendment, 23 December, before any monitoring window of the second session was opened.** The check above started learning at the beginning of the first session, which was its busiest part. With five minutes of learning started at every fifth minute of the session and all other windows tested, the busy rule leaves 4.0 episodes per hour on average (9.0 without it). A model that learned in a quiet part still reacts to heavy use of the network through two more features: F3, because data and acknowledgement frames change the mix of frame types, and F15, because retries become frequent. Both describe how much the network is used, like F13 and F14. The rule therefore ignores the four together: a window is busy when some other values of F3, F13, F14 and F15 would bring it below the threshold. An alert needs evidence in one of the other twelve features. On the same development data this leaves 0.06 episodes per hour on average and 0.5 at worst. In AWID3 again none of the 4,539 detected attack windows is called busy, also when heavy use is added to all four features.
 
-## 2026-12-13 · Original-width EWIDS-16 FP32 deployment gate
+A recording that had started with the earlier rule was stopped after its learning period, unopened. The second session starts again with the final rule.
 
-The wider 16–32–8–32–16 model passed numerical parity but failed the existing
-performance rule. Restore 16–16–8–16–16, seed 42, with the two-row FP32 kernel.
-Use only the original Train Normal calibration rule for FP32, quantile 0.995
-plus 0.75 population standard deviations on filtered scores. Use the independent
-FP32 raw gate from the same fit. No 1% substitution or threshold search.
-Freeze the export before replay. On each of Dev and Test require zero board
-decision differences from Python, no lower F1 and no more FP than the released
-QAT INT16 rule. Check calibration decisions, score tolerances, host and QEMU,
-and repeat the three 75 s raw-frame checks as for the wider build.
-Restore 1.0.5 if a gate fails. Use the same recordings as earlier evaluations.
-These are engineering checks on known data, not a new blind performance study.
+*Live.* The board records all sixteen features of every window of the second session. The twelve detectors learn from the windows of its learning period, take the 99.5th percentile of their own learning scores as threshold, and use the same alert rule of three windows out of four in one visit. Report the fraction of windows above the threshold and the confirmed episodes per hour, averaged over seeds 42 to 51 for random detectors. EWIDS is reported with the busy rule, which is part of the device, and without it. Every detector is also run on the twelve features that remain without F3, F13, F14 and F15, because another detector could be protected in this way too. No attack was made, so this measures false alarms only.
 
-## 2026-12-14 · Thermal-equilibrium 3 x 5 min receive-path matrix (v1.0.0)
+*Transfer.* The five recordings come from the same network at different times. Every detector learns from the first 300 s of one recording and is tested on another, for all twenty ordered pairs, with the feature references (F3, F6) taken from the learning recording. Report the mean macro-F1 on the test part, and the mean false-positive rate on the first 300 s of the other recording, which are all normal. Settings and thresholds are those of the main benchmark. The false-positive rate of EWIDS is also given with the busy rule.
 
-Motivation: the prior `3 x 75 s` acceptance replay ran sequentially from a cold chip with 10 s pauses (`idle` 37.1-42.1 °C, `mixed` 41.1-44.1 °C, `stress` 43.1-45.1 °C), confounding warm-up time with workload intensity even though Core 1 load differed by only 1.2 percentage points.
+*Sensitivity in the flat, registered on 23 December before any monitoring window of the second session was opened.* A detector that never raises an alert has no false alarms either. Attacks may not be transmitted, so the other half is estimated on the recorded windows. One trace at a time is added to every monitoring window that heard frames: 1 to 32 deauthentication frames per window (F1), a beacon length that differs by 1 to 40% (F6), a clock step of 0.1 to 100 ms (F7), a signal step of 3 to 30 dB (F9), 1 to 32 unanswered association requests per window (F16). Everything else stays as recorded. The windows are judged with the model of the session's own learning period, the busy rule and the alert rule. Report the share of visits with four windows that raise an alert, for every size. The tool was written and tried on the first session. This shows how strong a single trace has to be. It is not a detection rate for real attacks, which move several features together.
 
-Protocol (locked before execution on `COM10`):
-- Use the production `v1.0.0` FP32 (`16-16-8-16-16`, seed 42, `tau = 9.604947`) receive pipeline and verified 75 s synthetic PCAP fixture (`results/device/fixture.sha256`), with Wi-Fi radio RX and NVS writes disabled.
-- Thermal pre-warm: run `2,880` continuous 250 ms normal-traffic windows (`12 min`, preceded by 40 warm-up windows) on Channel 6 so the ESP32-S3 die and PCB reach thermal equilibrium before measured profiles begin.
-- Measured profiles: run `idle` (normal windows), `mixed` (full mixed trace), and `stress` (attack windows) for matched durations of `1,200` measured windows (`300 s` = 5 min) each (preceded by 40 warm-up windows), separated only by a `0.25 s` hardware reset pulse so the chip does not cool between profiles.
-- Acceptance gates: `1,200 / 1,200` measured windows per profile (`3,600 / 3,600` total) in `LOCKED_CLEAN`, zero sequence gaps, zero SPSC drops / flood sheds / window overflows, every `win_us < 250,000 us`, constant internal free heap, and production `v1.0.0` (`LIVE`, `mode=0`) restored and verified on `COM10` immediately afterward.
-- Scope: evaluates steady-state receive-path thermal, CPU, memory, and timing stability under controlled offline replay; does not alter model weights, threshold, or AWID3 accuracy claims, and does not measure active RF power draw.
+**Fourth amendment, 23 December, after a review of the code and before any monitoring window of the second session was opened.**
+
+1. *The busy rule also raises the threshold.* It compares the distance of twelve features with a threshold that was set on sixteen. On the learning windows that threshold is a higher quantile than 0.995: on average 0.9977 over the 25 five-minute learning periods of the first session. With a 0.995 threshold of its own the distance of the twelve features gives 2.1 episodes per hour on that session (13.7 at worst) instead of 0.06 (0.5 at worst). So part of the quiet comes from the four ignored features and part from the stricter threshold. The device keeps the rule. The sentence above that it has no parameter is true, but it hid this effect.
+2. *Equal terms for the live comparison.* Every detector is judged twice: at the 0.995 quantile of its own learning scores, as registered, and at the quantile that the rule of the device amounts to in the learning period of the same session. Both are reported.
+3. *Third session.* The review also found that every channel kept its own table of known access points, so a copy of a known network on another channel counted as an unrelated neighbour and raised nothing. The table becomes common to all channels. AWID3 was recorded on one channel, so its features must not change, which is checked. The device does change, so a third session is recorded with the final firmware: five minutes of learning, two hours of monitoring, the same tools and the same figures as the second session, reported whichever way it turns out.
+
+The dates in this file are the authors' own notes. The file was not under version control when they were written, so a reader cannot verify them.
+
+**Outcome of the second session, 23 December.** Opened at 10:19, after the fourth amendment. In 2.37 hours of monitoring 1,425 of 34,183 windows were above the threshold and 34 alert episodes were confirmed, 14.3 per hour. 33 of them have one cause: F7 on channel 6. A neighbouring access point that was not there while learning keeps its clock in steps of 64 microseconds. **The busy rule did not carry over from the session on which it was chosen.**
+
+## Run 4. One protected network (registered 23 December, before the new scores)
+
+Both live sessions failed for the same reason, whatever feature showed it. AWID3 is one network on one channel. The device listened to every network on three channels, so whatever a neighbour did that was not seen while learning was an anomaly. Another rule would only wait for the next neighbour.
+
+1. **One network.** The device protects one access point and stays on its channel. A frame is kept when it carries the address or the name of that access point. Everything else, including acknowledgements, which name no sender, is dropped before any feature is computed. In AWID3 the protected access point is the one with the most beacons in the learning period. Each recording has exactly one there.
+2. **Removed.** The busy rule, the change of channels and the special treatment of unknown networks in F6 are gone. All 16 features go to one model with one threshold.
+3. **F6.** Every beacon now carries the address or the name of the network. An address that was not heard while learning counts one, plus the difference in length and the lost PMF bit as before. Before, a copy with the same element length was not seen.
+4. **F10, a correction.** The third harmonic of the beacon rate falls on bin 18.75, so its neighbours are 18 and 19. The code took 19 and 20 on both sides, which no comparison between C and Python could show.
+
+The label of a window is still taken from all its frames. Detectors, settings, seeds, split, threshold and metrics are those of run 3. Before this text was written, a trial of points 1 and 3 on the test part, with the old F10, gave EWIDS 97.05%, kNN 97.03% and 93.6 to 96.8% for four others, so these scores are not blind. Point 4 has not been tried.
+
+Two additions answer the review. (a) *Settings.* PCA with 4 to 14 components, kNN and LOF with 5 to 160 neighbours, OCSVM with four values of nu, mixtures with 1 to 8 components, and one rule without a model: any feature above its largest value in the learning period. This shows how far the ranking depends on settings. The main table keeps the settings of run 3. (b) *Signal processing alone.* EWIDS on F9 to F12 only, next to EWIDS without them.
+
+*Field test.* Five minutes of learning and ten minutes of monitoring on the board in the same flat, protecting the network of the flat, reported whichever way it turns out. This is too short for a rate per hour. With no episode in ten minutes the 95% upper bound is 18 per hour.
+
+*Second field recording, registered after the first one was read (no episode in ten minutes).* The same board, place and network, a new learning period of five minutes, then sixty minutes of monitoring. Nothing is changed in between. Both recordings are reported, whatever the second one shows.
+
+*Sensitivity in the flat, registered at 12:18 while the second field recording was running and unopened.* The analysis of the same name in run 3 was never reported, because its session failed. It is repeated for the present design. The flat is far quieter than AWID3, about 2 frames of the network per window instead of 527, so the scores on AWID3 do not show how the device reacts there. The model is fitted in Python on the learning windows of the recording, which must give the threshold that the board computed. One trace at a time is then added to every monitoring window that heard the network, everything else stays as recorded: 1 to 32 deauthentication frames per window (F1), a beacon that differs in length by 1 to 40% (F6), a beacon with an address that was not heard while learning (F6 plus one), a clock step of 0.1 to 100 ms (F7), a signal step of 3 to 30 dB (F9), 1 to 32 unanswered association requests per window (F16). Report the share of windows above the threshold and the share of attacks of one second, four windows, that raise an alert, for every size. The tool is written and tried on the first field recording, the reported table comes from the second. This is an estimate of how strong a single trace has to be. It is not a detection rate.
+
+*Outcome of the second field recording.* 14,400 windows of monitoring, 72 of them above the threshold (0.50%), never more than two of four in a row, so no episode. No frame was dropped. Both recordings together hold 70 minutes without an episode, which gives an upper bound of 2.6 per hour. Two things did not go as planned. First, the command that chooses the network did not hear the network during its scan, because the signal was weak. The board went on with a learning period that a test of the web page had started on the same network about 75 s earlier. The model still rests on 1,200 new windows, but 245 of them are not in the log. Second, the CPU shares printed at the end are wrong. FreeRTOS counted run time in 32 bits, which overflow after 71.6 minutes, and the board had been on for 85. The firmware now counts in 64 bits, nothing else was changed. The CPU shares in the documents come from the first field recording, and no `field2.tasks.csv` is kept.
+
+*Outcome of the sensitivity estimate* (`device/field2.sensitivity.csv`). The model fitted in Python on the 955 learning windows of the log has a threshold of 5.221. The board computed 5.257 from all 1,200. On the first field recording, where every window was logged, the two agree better (5.395 and 5.389). One deauthentication frame per window, a beacon from an unknown address, a beacon that differs by 5% in length, a clock step of 0.2 ms and one unanswered association request per window each raise an alert within one second. A clock step of 0.1 ms does so in half of the cases. A signal step alone does not, not even one of 30 dB: a level in dB is already logarithmic, and the scaling takes the logarithm once more. This is a weakness of the design. It was left as it is, because a change would require every experiment to be repeated.
+
+### Agreement between Python and C
+
+All 13,286 windows go through both implementations. Accept when every feature agrees within 10⁻³ absolute or relative, and when the decisions of the INT8 model agree. Any window outside the limit is listed.
+
+### Board
+
+1. Replay AWID3 frames, rebuilt as raw MAC bytes, from flash with the radio off. Compare features and decisions with Python and record cycle counts.
+2. Learn on the local network for 1,200 windows, then monitor for at least one hour without changing the model, the threshold or the alert rule. The traffic is unlabelled, so report windows, frames, raw exceedances and confirmed episodes, never an error rate.
+3. Restart the board and check that the learned model and the alert log are still there.
+
+The radio only receives. No attack is transmitted.
+
+## Run 2. 100 epochs (void, see above)
+
+Same recordings, labels and split. Neural networks trained for at most 100 epochs, stopped after ten epochs without a relative improvement of 0.1% in training loss, restored to the lowest training loss. Isolation Forest with 100 trees and 256 samples, diagonal mixture with five initializations. Test data never used for stopping.
+
+## Run 1. 12 epochs (void, see above)
+
+First comparison of the twelve detectors with 12 epochs for every neural network.

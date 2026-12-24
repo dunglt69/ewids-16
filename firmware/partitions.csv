@@ -2,5 +2,5 @@
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
 factory,  app,  factory, 0x10000,  0x1E0000,
-# 448 erase sectors out of 528 free on the configured 4 MiB layout.
-alert_log, data, 0x40, 0x1f0000, 0x1C0000,
+# Alert log: 448 sectors, 28,672 records of 64 bytes. The layout fits a 4 MB flash.
+alert_log, data, 0x40,   0x1f0000, 0x1C0000,

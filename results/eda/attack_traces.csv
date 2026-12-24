@@ -1,0 +1,36 @@
+capture,frames,before,after,median_element_bytes
+Deauth,association request,0.000,0.150,
+Deauth,reassociation request,0.000,0.650,
+Deauth,disassociation,0.000,1.267,
+Deauth,deauthentication,0.000,209.717,
+Deauth,beacon with the name,9.517,9.517,212
+Deauth,beacon with the address and PMF,9.517,9.517,212
+Deauth,"beacon with the address, no PMF",0.000,0.000,
+Disas,association request,0.000,0.133,
+Disas,reassociation request,0.000,1.250,
+Disas,disassociation,0.000,221.367,
+Disas,deauthentication,0.000,0.150,
+Disas,beacon with the name,9.583,9.650,212
+Disas,beacon with the address and PMF,9.583,9.650,212
+Disas,"beacon with the address, no PMF",0.000,0.000,
+(Re)Assoc,association request,0.000,16.883,
+(Re)Assoc,reassociation request,0.000,16.567,
+(Re)Assoc,disassociation,0.000,0.833,
+(Re)Assoc,deauthentication,0.000,0.000,
+(Re)Assoc,beacon with the name,9.600,9.667,212
+(Re)Assoc,beacon with the address and PMF,9.600,9.667,212
+(Re)Assoc,"beacon with the address, no PMF",0.000,0.000,
+Rogue_AP,association request,0.000,0.033,
+Rogue_AP,reassociation request,0.000,0.267,
+Rogue_AP,disassociation,0.000,0.400,
+Rogue_AP,deauthentication,0.017,187.700,
+Rogue_AP,beacon with the name,9.500,13.483,212
+Rogue_AP,beacon with the address and PMF,9.500,8.833,212
+Rogue_AP,"beacon with the address, no PMF",0.000,4.650,141
+Evil_Twin,association request,0.000,0.033,
+Evil_Twin,reassociation request,0.050,0.100,
+Evil_Twin,disassociation,0.150,0.217,
+Evil_Twin,deauthentication,0.050,0.133,
+Evil_Twin,beacon with the name,10.700,17.317,212
+Evil_Twin,beacon with the address and PMF,9.617,9.633,212
+Evil_Twin,"beacon with the address, no PMF",0.000,0.000,

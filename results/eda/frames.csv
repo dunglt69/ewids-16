@@ -1,0 +1,6 @@
+capture,files,files_with_summed_rssi,files_with_whole_second_epoch,frames,attack_frames,deauth_and_disassoc_frames,deauth_and_disassoc_labelled_normal,management,control,data,data_without_content,other,missing frame.time_epoch,missing frame.time_relative,missing Label,missing wlan.fc.type,missing wlan.fc.subtype,missing radiotap.dbm_antsignal,missing wlan_radio.signal_dbm,missing wlan.seq,missing wlan.bssid,missing wlan.rsn.capabilities.mfpc
+Deauth,33,21,21,1626469,38942,39014,72,48504,1032739,545226,4474,0,0,0,0,0,0,0,0,1032739,1032830,1620109
+Disas,41,24,24,2013716,75131,75182,51,171060,1200146,642510,5650,0,0,0,0,0,0,0,0,1200146,1200252,2005987
+(Re)Assoc,37,26,26,1843938,5502,200,200,32352,1086368,725215,3377,3,3,3,6,3,3,3,3,1086371,1086437,1837357
+Rogue_AP,40,26,26,1973185,1310,62493,62493,80364,1143007,749814,7342,0,0,0,0,0,0,0,0,1143007,1143102,1965277
+Evil_Twin,76,70,70,3778706,104827,72,45,15051,2167923,1595716,7552,16,16,16,25,16,16,16,16,2167939,2168017,3767039

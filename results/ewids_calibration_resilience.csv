@@ -1,3 +1,0 @@
-scenario,contaminated_win_frac,risk_gate_decision,naive_ungated_f1,naive_ungated_recall,risk_gated_f1,risk_gated_recall
-Clean Ambient Multi-AP Calibration (40 wins = 10s),0.0,ACCEPTED_SAVE_NVS_CRC32,0.9754163362410785,0.9967585089141004,0.9754163362410785,0.9967585089141004
-Contaminated Calibration During Active Attack (40 wins = 10s),0.725,REJECTED_ROLLBACK_NVS,0.45274959957287775,0.6871961102106969,0.9753772835583797,0.9951377633711507

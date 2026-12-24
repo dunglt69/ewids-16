@@ -1,51 +1,20 @@
-#ifndef EWIDS_DSP_H
-#define EWIDS_DSP_H
+/* Signal processing on the 64 most recent 10 ms bins, and the integer matrix kernels. */
+#pragma once
 
-#include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
-
-#if defined(ESP_PLATFORM)
-#include "sdkconfig.h"
-#endif
-
-#include "ewids_attr.h"
-
-#if defined(__XTENSA__) && defined(CONFIG_IDF_TARGET_ESP32S3)
-#define EWIDS_PIE_SIMD_ENABLED 1
-#else
-#define EWIDS_PIE_SIMD_ENABLED 0
-#endif
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 #define EWIDS_FFT_N 64
 
-/* Exact 64-point Radix-2 DIT FFT using precomputed 32-entry twiddle LUT in .rodata (0 trig calls at runtime) */
-void ewids_fft64_radix2(float re[EWIDS_FFT_N], float im[EWIDS_FFT_N]);
+/* In-place radix-2 FFT. */
+void ewids_fft64(float re[EWIDS_FFT_N], float im[EWIDS_FFT_N]);
+/* Power of bins 1 to 32 after mean removal and a Hann window. */
+void ewids_power_spectrum(const float x[EWIDS_FFT_N], float power[EWIDS_FFT_N / 2]);
+/* Share of the energy in the first two levels of Haar detail. */
+float ewids_haar_ratio(const float x[EWIDS_FFT_N]);
+float ewids_median3(float a, float b, float c);
 
-/* Branch-minimal 3-point median filter */
-float ewids_median3f(float a, float b, float c);
-
-/* 2-level 1D Haar Discrete Wavelet Transform detail-to-total energy ratio over 64 bins */
-float ewids_haar_dwt_burst_ratio(const float ring64[EWIDS_FFT_N], float mean_val);
-
-#ifdef EWIDS_REFERENCE_KERNELS
-/* Xtensa LX7 PIE 128-bit SIMD and scalar dot-product kernels (offline/QEMU reference only) */
-int64_t ewids_dotprod_s16_scalar(const int16_t* a, const int16_t* b, size_t len);
-int64_t ewids_dotprod_s16_pie_simd(const int16_t* a16, const int16_t* b16, size_t len_mult8);
-int32_t ewids_dotprod_s8_scalar(const int8_t* a, const int8_t* b, size_t len);
-int32_t ewids_dotprod_s8_pie_simd(const int8_t* a16, const int8_t* b16, size_t len_mult16);
-
-/* Matrix-vector primitives used by reference quantized inference kernels (16-byte aligned) */
-void ewids_matvec_s16_w16(const int16_t* x16, const int16_t* w_mat, int n_rows, int64_t* out_acc, int use_simd);
-void ewids_matvec_s16_w8(const int16_t* x8, const int16_t* w_mat, int n_rows, int64_t* out_acc, int use_simd);
-void ewids_matvec_s8_w16(const int8_t* x16, const int8_t* w_mat, int n_rows, int32_t* out_acc, int use_simd);
-#endif
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif /* EWIDS_DSP_H */
+/* out[j] = sum over i of x[i] * w[16 * j + i]. Both inputs are 16-byte aligned. With `simd` the ESP32-S3
+ * vector unit is used, otherwise and on other targets plain C. */
+void ewids_matvec_s16(const int16_t x[16], const int16_t w[256], int64_t out[16], bool simd);
+void ewids_matvec_s8(const int8_t x[16], const int8_t w[256], int32_t out[16], bool simd);

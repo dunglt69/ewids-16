@@ -1,0 +1,35 @@
+{
+  "python": "3.12.16",
+  "numpy": "2.5.4",
+  "pandas": "3.1.0",
+  "sklearn": "1.9.1",
+  "torch": "2.16.0+cpu",
+  "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "features": [
+    "deauth_disas_rate",
+    "mgmt_subtype_entropy",
+    "subtype_js_divergence",
+    "unprot_bcast_score",
+    "seq_gap_ratio",
+    "ie_rsn_mismatch",
+    "tsf_clock_skew",
+    "mac_ssid_cardinality",
+    "rssi_dual_iir_res",
+    "beacon_fft_comb_ratio",
+    "haar_dwt_burst_ratio",
+    "psd_spectral_flatness",
+    "nav_airtime_ratio",
+    "rf_airtime_util",
+    "mgmt_retry_ratio",
+    "eapol_handshake_asym"
+  ],
+  "data_hash": "443b7f1b29e50c9d17e049aa35a64bb42afd38477cbbfe25102b1e45c46ff69d",
+  "sha": {
+    "__init__.py": "b35f604611e29e0279b1f26384f980ddd74297765f6ffabb36dd5b7df4abcf56",
+    "benchmark.py": "50b4506f1a683ec9f93a1884db807f44593e3c6b77d5cbed950d9485e8433a68",
+    "capture.py": "2b58ac7d67619d299e34ea9e167744d3ae65c94222cb8cbf6d4f228d869b0ef7",
+    "detectors.py": "c68051692af584838f26e9c34e1e0a2643b4a90e7904d3021dbde58bd8d0cbe8",
+    "features.py": "2b9c83b5d1ab0d7b706aba42877d5b9bfb76b5a5dcd34b374316dbc80b5f5387",
+    "model.py": "08a1e6fa554938508c5c24ab087a9f4aae03c3e80b96317a1296c9f3adc036ad"
+  }
+}

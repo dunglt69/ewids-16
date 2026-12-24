@@ -1,27 +1,31 @@
-# Dataset Placement (`data/`)
+# Data
 
-Large raw datasets and derived Parquet files are excluded from version control via `.gitignore`.
+AWID3 is not part of this repository. Request it from the [University of the Aegean](https://icsdweb.aegean.gr/awid/awid3) and keep this layout:
 
-## AWID3 Benchmark Setup
+```text
+CSV_ROOT/1.Deauth/        CSV_ROOT/4.Rogue_AP/
+CSV_ROOT/2.Disas/         CSV_ROOT/12.Evil_Twin/
+CSV_ROOT/3.(Re)Assoc/
+```
 
-1. Obtain the official **AWID3** dataset (`CSV/` splits for `Deauth`, `Disas`, `(Re)Assoc`, `Rogue_AP`, and `Evil_Twin`) from the Aegean Wi-Fi Intrusion Dataset project.
-2. To inspect the scenario folders:
-   ```bash
-   PYTHONPATH=python python -m ewids.features --csv-root /path/to/AWID3/CSV
-   ```
-3. To extract windows from one CSV capture for front-end development:
+`ewids-extract CSV_ROOT` reads the numbered files of a recording as one stream and writes to this folder:
 
-   ```bash
-   PYTHONPATH=python python -m ewids.features --csv-file capture.csv --scenario Deauth --out-file capture.parquet
-   ```
+| File | Content |
+| --- | --- |
+| `windows.npy` | The sums of all 13,286 windows, from which every experiment starts |
+| `windows.parquet` | The 16 features and the label of every window, for other tools |
+| `frames/*.npy` | The frame records that the C code reads in `tools/verify_features.py` |
+| `windows_manifest.json` | Hashes of the input files, settings, lengths and missing fields |
 
-   This command uses the Python extractor with its initial reference and exports per-window labels. The resulting file is a single-capture artifact. The published benchmark uses a separate, frozen split bundle.
-4. Point the benchmark runner at the directory containing the preserved split bundle (`awid3_train_normal_32f.parquet`, `awid3_sandbox_dev_32f.parquet`, `awid3_quarantined_vault_UNTOUCHED.parquet`, and `awid3_boundary_transition_audit.csv`):
-   ```bash
-   export EWIDS_DATA_DIR=/path/to/derived_parquet
-   PYTHONPATH=python python -m ewids.benchmark
-   ```
+The programs refuse windows whose hash or settings do not fit the manifest.
 
-   A new run writes to a timestamped directory under `results/runs` by default. The portable model and optional `--export-c` candidate headers go into that run's artifacts. Check a candidate before replacing the deployed weights or approved threshold.
+## Columns that must not be used
 
-All file paths are resolved via `--data-dir` or the `EWIDS_DATA_DIR` environment variable. No machine-specific paths are hardcoded anywhere in the codebase.
+Some copies of the CSV files have passed through a spreadsheet program. Two columns are then wrong:
+
+| Column | Damage | Used instead |
+| --- | --- | --- |
+| `radiotap.dbm_antsignal` | `-36-41-36` became `-113` | `wlan_radio.signal_dbm` |
+| `frame.time_epoch` | Rounded to whole seconds | `frame.time_relative` |
+
+`python tools/describe_data.py CSV_ROOT` counts the damaged files. In the copy used here they are 167 of 227.

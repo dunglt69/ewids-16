@@ -1,0 +1,12 @@
+EWIDS-16
+Copyright 2026 Le Tri Dung
+
+This project uses ESP-IDF from Espressif Systems and the Python packages
+listed in pyproject.toml. These dependencies retain their own licenses.
+The KiCad project references KiCad library symbols and footprints under
+the KiCad Libraries License, including its electronic design exception.
+https://www.kicad.org/libraries/license/
+
+The AWID3 recordings belong to their respective rights holders and are
+distributed separately by the AWID project. See docs/REFERENCES.md for
+the dataset, algorithm publications and upstream repositories.

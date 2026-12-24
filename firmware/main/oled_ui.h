@@ -1,24 +1,19 @@
-#ifndef EWIDS_OLED_UI_H
-#define EWIDS_OLED_UI_H
+/* SSD1306 display, 128 x 64 pixels, on I2C. */
+#pragma once
 
 #include <stdbool.h>
 
-void ewids_oled_init(void);
-bool ewids_oled_is_awake(void);
-void ewids_oled_refresh(void);
-bool ewids_oled_is_ready(void);
-bool ewids_oled_reconnect(void);
+/* Look for the display. Does nothing if it is already connected. */
+void ewids_oled_connect(void);
+
+/* Prepare a screen: large title, status, `line` (a bar instead if `percent` is not negative) and footer. */
+void ewids_oled_show(const char *title, const char *status, int percent, const char *line,
+                     const char *footer);
 void ewids_oled_sleep(void);
 
-/* Draws up to 8 text rows (one per 8-pixel page, 21 characters each). NULL rows stay blank. */
-void ewids_oled_render_rows(const char* const rows[8]);
+/* Send at most one page to the display, about 13 ms. Returns true while there is more to send. Called from
+ * the monitor loop, so that received frames never wait for a whole screen. */
+bool ewids_oled_poll(void);
 
-/*
- * Centred status screen: title in double-size font on pages 1-2, line_a on page 4,
- * a progress bar on page 5 (omitted when progress_pct < 0), line_b on page 6 and
- * footer on page 7. NULL strings stay blank.
- */
-void ewids_oled_render_splash(const char* title, const char* line_a, int progress_pct,
-                              const char* line_b, const char* footer);
-
-#endif /* EWIDS_OLED_UI_H */
+bool ewids_oled_is_awake(void);
+bool ewids_oled_is_ready(void);

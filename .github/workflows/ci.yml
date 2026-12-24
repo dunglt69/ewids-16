@@ -1,46 +1,30 @@
-name: CI
+name: Host verification
 
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+on: [push, pull_request]
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  check:
     runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     steps:
-      - name: Check out repository (SHA-256)
+      # This repository stores SHA-256 objects, so the checkout is done by hand.
+      - name: Check out
         run: |
           git init --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --depth 1 origin "${GITHUB_SHA}"
           git checkout --detach FETCH_HEAD
-
-      - name: Strict C17 host parity, edge tests, and RX scorer
-        run: |
-          make host-test
-          make rx-trace
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
-
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run Python unit tests and frozen calibration audit
-        env:
-          PYTHONPATH: python
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-        run: |
-          python -m unittest discover -s tests -v
-          python tools/audit_normal_only.py results/robustness/normal_only --check
+          cache-dependency-path: constraints.txt
+      - run: python -m pip install torch -c constraints.txt --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -e ".[dev]" -c constraints.txt
+      - run: make check

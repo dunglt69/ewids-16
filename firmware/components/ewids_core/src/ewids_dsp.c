@@ -1,105 +1,97 @@
+/* Signal processing for features F9 to F12: Fourier transform, Haar transform and median, all on 64
+ * numbers. */
 #include "ewids_dsp.h"
+#include <math.h>
 
-/* Precomputed 32-entry twiddle factor LUT for 64-point Radix-2 DIT FFT:
- * W_64^k = cos(-2*pi*k/64) + j*sin(-2*pi*k/64), k = 0..31 (256 B in Flash .rodata).
- * Eliminates all runtime cosf()/sinf() calls and cumulative phase drift. */
-static const float EWIDS_FFT64_TW_RE[32] = {
-     1.00000000f,  0.99518473f,  0.98078528f,  0.95694034f,
-     0.92387953f,  0.88192126f,  0.83146961f,  0.77301045f,
-     0.70710678f,  0.63439328f,  0.55557023f,  0.47139674f,
-     0.38268343f,  0.29028468f,  0.19509032f,  0.09801714f,
-     0.00000000f, -0.09801714f, -0.19509032f, -0.29028468f,
-    -0.38268343f, -0.47139674f, -0.55557023f, -0.63439328f,
-    -0.70710678f, -0.77301045f, -0.83146961f, -0.88192126f,
-    -0.92387953f, -0.95694034f, -0.98078528f, -0.99518473f
-};
+/* Constants for N = 64: Hann window, twiddle factors exp(-2j*pi*k/64) and bit reversal. */
+static const float HANN[64] = {
+    0.00000000f, 0.00248461f, 0.00991376f, 0.02221360f, 0.03926189f, 0.06088921f, 0.08688061f, 0.11697778f,
+    0.15088159f, 0.18825510f, 0.22872686f, 0.27189466f, 0.31732950f, 0.36457977f, 0.41317591f, 0.46263495f,
+    0.51246536f, 0.56217188f, 0.61126047f, 0.65924335f, 0.70564353f, 0.75000000f, 0.79187185f, 0.83084291f,
+    0.86652595f, 0.89856625f, 0.92664546f, 0.95048445f, 0.96984631f, 0.98453861f, 0.99441540f, 0.99937844f,
+    0.99937844f, 0.99441540f, 0.98453861f, 0.96984631f, 0.95048445f, 0.92664546f, 0.89856625f, 0.86652595f,
+    0.83084291f, 0.79187185f, 0.75000000f, 0.70564353f, 0.65924335f, 0.61126047f, 0.56217188f, 0.51246536f,
+    0.46263495f, 0.41317591f, 0.36457977f, 0.31732950f, 0.27189466f, 0.22872686f, 0.18825510f, 0.15088159f,
+    0.11697778f, 0.08688061f, 0.06088921f, 0.03926189f, 0.02221360f, 0.00991376f, 0.00248461f, 0.00000000f};
+static const float COS[32] = {
+    1.00000000f,  0.99518472f,  0.98078525f,  0.95694035f,  0.92387950f,  0.88192129f,  0.83146960f,
+    0.77301043f,  0.70710677f,  0.63439327f,  0.55557024f,  0.47139674f,  0.38268343f,  0.29028466f,
+    0.19509032f,  0.09801714f,  0.00000000f,  -0.09801714f, -0.19509032f, -0.29028466f, -0.38268343f,
+    -0.47139674f, -0.55557024f, -0.63439327f, -0.70710677f, -0.77301043f, -0.83146960f, -0.88192129f,
+    -0.92387950f, -0.95694035f, -0.98078525f, -0.99518472f};
+static const float SIN[32] = {
+    -0.00000000f, -0.09801714f, -0.19509032f, -0.29028466f, -0.38268343f, -0.47139674f, -0.55557024f,
+    -0.63439327f, -0.70710677f, -0.77301043f, -0.83146960f, -0.88192129f, -0.92387950f, -0.95694035f,
+    -0.98078525f, -0.99518472f, -1.00000000f, -0.99518472f, -0.98078525f, -0.95694035f, -0.92387950f,
+    -0.88192129f, -0.83146960f, -0.77301043f, -0.70710677f, -0.63439327f, -0.55557024f, -0.47139674f,
+    -0.38268343f, -0.29028466f, -0.19509032f, -0.09801714f};
+static const uint8_t REVERSED[64] = {0, 32, 16, 48, 8,  40, 24, 56, 4, 36, 20, 52, 12, 44, 28, 60,
+                                     2, 34, 18, 50, 10, 42, 26, 58, 6, 38, 22, 54, 14, 46, 30, 62,
+                                     1, 33, 17, 49, 9,  41, 25, 57, 5, 37, 21, 53, 13, 45, 29, 61,
+                                     3, 35, 19, 51, 11, 43, 27, 59, 7, 39, 23, 55, 15, 47, 31, 63};
 
-static const float EWIDS_FFT64_TW_IM[32] = {
-     0.00000000f, -0.09801714f, -0.19509032f, -0.29028468f,
-    -0.38268343f, -0.47139674f, -0.55557023f, -0.63439328f,
-    -0.70710678f, -0.77301045f, -0.83146961f, -0.88192126f,
-    -0.92387953f, -0.95694034f, -0.98078528f, -0.99518473f,
-    -1.00000000f, -0.99518473f, -0.98078528f, -0.95694034f,
-    -0.92387953f, -0.88192126f, -0.83146961f, -0.77301045f,
-    -0.70710678f, -0.63439328f, -0.55557023f, -0.47139674f,
-    -0.38268343f, -0.29028468f, -0.19509032f, -0.09801714f
-};
-
-/* Precomputed 6-bit bit-reversal table for N = 64 (64 B in .rodata) */
-static const uint8_t EWIDS_BITREV64[64] = {
-     0, 32, 16, 48,  8, 40, 24, 56,  4, 36, 20, 52, 12, 44, 28, 60,
-     2, 34, 18, 50, 10, 42, 26, 58,  6, 38, 22, 54, 14, 46, 30, 62,
-     1, 33, 17, 49,  9, 41, 25, 57,  5, 37, 21, 53, 13, 45, 29, 61,
-     3, 35, 19, 51, 11, 43, 27, 59,  7, 39, 23, 55, 15, 47, 31, 63
-};
-
-void ewids_fft64_radix2(float re[EWIDS_FFT_N], float im[EWIDS_FFT_N]) {
+/* Fast Fourier transform: reorder the input, then combine it in six rounds of butterflies. */
+void ewids_fft64(float re[EWIDS_FFT_N], float im[EWIDS_FFT_N]) {
     for (int i = 0; i < EWIDS_FFT_N; ++i) {
-        int j = (int)EWIDS_BITREV64[i];
+        const int j = REVERSED[i];
         if (i < j) {
-            float tr = re[i];
-            re[i]    = re[j];
-            re[j]    = tr;
-            float ti = im[i];
-            im[i]    = im[j];
-            im[j]    = ti;
+            const float r = re[i], m = im[i];
+            re[i] = re[j], im[i] = im[j];
+            re[j] = r, im[j] = m;
         }
     }
-
-    int step = 32;
-    for (int len = 2; len <= EWIDS_FFT_N; len <<= 1, step >>= 1) {
-        int half = len >> 1;
-        for (int i = 0; i < EWIDS_FFT_N; i += len) {
-            int tw_idx = 0;
-            for (int k = 0; k < half; ++k, tw_idx += step) {
-                float wr = EWIDS_FFT64_TW_RE[tw_idx];
-                float wi = EWIDS_FFT64_TW_IM[tw_idx];
-                float ur = re[i + k];
-                float ui = im[i + k];
-                float vr = re[i + k + half] * wr - im[i + k + half] * wi;
-                float vi = re[i + k + half] * wi + im[i + k + half] * wr;
-                re[i + k]        = ur + vr;
-                im[i + k]        = ui + vi;
-                re[i + k + half] = ur - vr;
-                im[i + k + half] = ui - vi;
+    for (int half = 1, stride = 32; half < EWIDS_FFT_N; half *= 2, stride /= 2) {
+        for (int start = 0; start < EWIDS_FFT_N; start += 2 * half) {
+            for (int k = 0; k < half; ++k) {
+                const int a = start + k, b = a + half;
+                const float c = COS[k * stride], s = SIN[k * stride];
+                const float r = re[b] * c - im[b] * s, m = re[b] * s + im[b] * c;
+                re[b] = re[a] - r, im[b] = im[a] - m;
+                re[a] += r, im[a] += m;
             }
         }
     }
 }
 
-float ewids_median3f(float a, float b, float c) {
-    if (a > b) { float t = a; a = b; b = t; }
-    if (b > c) { float t = b; b = c; c = t; }
-    if (a > b) { float t = a; a = b; b = t; }
-    return b;
-}
-
-float ewids_haar_dwt_burst_ratio(const float ring64[EWIDS_FFT_N], float mean_val) {
-    float xw[EWIDS_FFT_N];
-    float a1[EWIDS_FFT_N / 2];
-    float etot = 0.0f;
-    float ed   = 0.0f;
-
+static float mean(const float x[EWIDS_FFT_N]) {
+    float sum = 0;
     for (int i = 0; i < EWIDS_FFT_N; ++i) {
-        float d = ring64[i] - mean_val;
-        xw[i] = d;
-        etot += d * d;
+        sum += x[i];
     }
-    if (etot <= 1e-9f) {
-        return 0.0f;
-    }
-
-    const float inv_sqrt2 = 0.70710678f;
-    for (int i = 0; i < 32; ++i) {
-        a1[i]    = (xw[2 * i] + xw[2 * i + 1]) * inv_sqrt2;
-        float d1 = (xw[2 * i] - xw[2 * i + 1]) * inv_sqrt2;
-        ed += d1 * d1;
-    }
-    for (int i = 0; i < 16; ++i) {
-        float d2 = (a1[2 * i] - a1[2 * i + 1]) * inv_sqrt2;
-        ed += d2 * d2;
-    }
-
-    float ratio = ed / etot;
-    return (ratio > 1.0f) ? 1.0f : ratio;
+    return sum / EWIDS_FFT_N;
 }
+
+/* How strong every rhythm is: remove the mean, fade the ends out with the Hann window, transform, take the
+ * squares. */
+void ewids_power_spectrum(const float x[EWIDS_FFT_N], float power[EWIDS_FFT_N / 2]) {
+    float re[EWIDS_FFT_N], im[EWIDS_FFT_N];
+    const float centre = mean(x);
+    for (int i = 0; i < EWIDS_FFT_N; ++i) {
+        re[i] = (x[i] - centre) * HANN[i];
+        im[i] = 0;
+    }
+    ewids_fft64(re, im);
+    for (int k = 0; k < EWIDS_FFT_N / 2; ++k) {
+        power[k] = re[k + 1] * re[k + 1] + im[k + 1] * im[k + 1];
+    }
+}
+
+/* Differences of neighbours (first level) and of neighbouring pairs (second level), compared with the whole
+ * energy. Large when frames come in short bursts. */
+float ewids_haar_ratio(const float x[EWIDS_FFT_N]) {
+    float approximation[EWIDS_FFT_N / 2], energy = 0, detail = 0;
+    const float centre = mean(x);
+    for (int i = 0; i < EWIDS_FFT_N; i += 2) {
+        const float a = x[i] - centre, b = x[i + 1] - centre;
+        energy += a * a + b * b;
+        detail += 0.5f * (a - b) * (a - b);
+        approximation[i / 2] = a + b; /* scaled by sqrt(2) */
+    }
+    for (int i = 0; i < EWIDS_FFT_N / 2; i += 2) {
+        const float d = approximation[i] - approximation[i + 1];
+        detail += 0.25f * d * d;
+    }
+    return energy > 1e-9f ? fminf(1.0f, detail / energy) : 0.0f;
+}
+
+float ewids_median3(float a, float b, float c) { return fmaxf(fminf(a, b), fminf(fmaxf(a, b), c)); }

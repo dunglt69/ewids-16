@@ -12,14 +12,11 @@ build/
 .ruff_cache/
 
 # ESP-IDF build artifacts & local config
-firmware/build/
+firmware/build-*/
 firmware/managed_components/
 firmware/dependencies.lock
 firmware/sdkconfig
 firmware/sdkconfig.old
-firmware/tests/qemu_bench_app/build/
-firmware/tests/qemu_bench_app/sdkconfig
-firmware/tests/qemu_bench_app/sdkconfig.old
 *.elf
 *.bin
 *.map
@@ -27,11 +24,7 @@ firmware/tests/qemu_bench_app/sdkconfig.old
 *.d
 *.exe
 
-# Large datasets & local captures (reproducible via CLI flags)
-data/*.parquet
-data/*.csv
-data/*.pcap
-data/*.pcapng
+data/*
 !data/README.md
 
 # Local temporary & OS/IDE files
@@ -49,20 +42,29 @@ data/*.pcapng
 *.parquet
 *.dmp
 *.core
-results/hil/*
-!results/hil/2026-12-12-matrix/
-results/hil/2026-12-12-matrix/*
-!results/hil/2026-12-12-matrix/*.json
-results/hil_runs/
-results/runs/
-results/logs/
+hardware/*.pdf
+hardware/*-backups/
+hardware/~*
+*.jsonl
+results/*
+!results/robustness/
+results/robustness/*
+!results/robustness/PROTOCOL.md
+!results/benchmark/
+!results/benchmark/cpu/scores.parquet
+!results/device/
+!results/eda/
+!results/device/replay.log
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 *.swp
 *.bak
-
-# Private on-board journal exports
-alerts.jsonl
-alerts-*.jsonl
+# Measurements of a private network stay on the computer where they were made.
+results/home/
+results/device/earlier/
+results/device/field*
+results/device/function.log
+results/robustness/home_*.csv
+results/robustness/usage_*.csv

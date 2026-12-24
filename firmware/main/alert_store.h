@@ -1,12 +1,12 @@
-#ifndef EWIDS_ALERT_STORE_H
-#define EWIDS_ALERT_STORE_H
+/* The alarm journal as a task of its own, so that slow flash never delays the monitor. */
+#pragma once
 
 #include "alert_log.h"
 
-bool ewids_alert_partition_init(ewids_alert_log_t* log, uint32_t boot);
+/* Use the flash partition "alert_log", or NVS on a board without it. */
+bool ewids_alert_partition_init(ewids_alert_log_t *log, uint32_t boot);
 void ewids_alert_store_start(void);
-void ewids_alert_store_window(uint64_t start_us, uint8_t channel, const char* tag, float score);
-void ewids_alert_store_finish(void);
-void ewids_alert_store_query(uint64_t sequence, bool status);
-
-#endif
+/* Hand over one window. Never waits. A window that finds the queue full is counted as missed. */
+void ewids_alert_store_window(ewids_log_window_t w);
+/* Print the state of the log, or one record. Sequence 0 means the newest. */
+void ewids_alert_store_query(uint32_t sequence, bool status);
